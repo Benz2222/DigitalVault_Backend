@@ -1,0 +1,15 @@
+**/bin
+**/obj
+.git
+.vs
+.vscode
+.idea
+.claude
+.env
+.env.*
+!.env.example
+docs
+**/*.user
+**/App_Data
+**/storage
+**/TestResults

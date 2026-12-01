@@ -1,0 +1,203 @@
+# Entity theo luồng nghiệp vụ — DigitalVault
+
+> Nguồn entity: model code-first trong `src/DigitalVault.DAL` (khởi tạo bằng scaffold từ `DigitalVaultDB` 01/12/2026, sau đó sửa theo [foundation-model-changes.md](foundation-model-changes.md)). Namespace `DigitalVault.DAL.Entities`, enum trong `DigitalVault.DAL.Enums`, context `DigitalVault.DAL.Context.AppDbContext`.
+> Ký hiệu: **W** = luồng ghi (insert/update), **R** = chỉ đọc (kiểm tra quyền, hiển thị). Đánh giá chất lượng schema: [database-review.md](database-review.md).
+> Mã yêu cầu (OWN-1, EXE-5…) theo đặc tả [`docs/requirements/project-requirements.md`](../requirements/project-requirements.md).
+> Khi thêm luồng hoặc đổi schema, cập nhật file này. Dòng ghi *(thiếu)* là dữ liệu chưa có trong DB — xem mã tương ứng trong database-review.
+
+## 1. Bảng tra entity ↔ bảng
+
+| Entity (CLR) | DbSet | Bảng | Ghi chú |
+| --- | --- | --- | --- |
+| `User` | `Users` | `USERS` | Hồ sơ người dùng; `Roles` là quan hệ nhiều-nhiều qua `USER_ROLES` |
+| `Role` | `Roles` | `ROLES` | 5 role seed: Admin, Owner, Executor, Beneficiary, LegalVerifier |
+| *(bảng nối)* | — | `USER_ROLES` | Map tự động thành `User.Roles` / `Role.Users` |
+| `Authentication` | `Authentications` | `AUTHENTICATIONS` | Mật khẩu hash, đếm sai, khóa tạm |
+| `TwoFactorAuth` | `TwoFactorAuths` | `TWO_FACTOR_AUTHS` | 2FA Email/TOTP |
+| `RefreshToken` | `RefreshTokens` | `REFRESH_TOKENS` | Phiên đăng nhập (lưu `TokenHash`, `FamilyId`, thu hồi theo family) |
+| `Vault` ⚠️ | `DigitalVaults` | `DIGITAL_VAULTS` | Đổi tên từ `DigitalVault` (trùng namespace); file là `Entities/DigitalVault.cs` |
+| `DigitalAsset` | `DigitalAssets` | `DIGITAL_ASSETS` | Tài sản số trong kho |
+| `AssetDocument` | `AssetDocuments` | `ASSET_DOCUMENTS` | File đính kèm tài sản (Owner upload) |
+| `EncryptionKey` | `EncryptionKeys` | `ENCRYPTION_KEYS` | Khóa mã hóa (đã wrap) **theo tài sản**, unique `(AssetId, KeyVersion)` |
+| `BeneficiaryAssignment` | `BeneficiaryAssignments` | `BENEFICIARY_ASSIGNMENTS` | Phân bổ % tài sản cho người thụ hưởng |
+| `ExecutorAssignment` | `ExecutorAssignments` | `EXECUTOR_ASSIGNMENTS` | Phân công Executor cho kho |
+| `ProofOfLife` | `ProofOfLives` | `PROOF_OF_LIFE` | Lịch xác nhận còn sống (dead-man switch) |
+| `HandoverRequest` | `HandoverRequests` | `HANDOVER_REQUESTS` | Hồ sơ bàn giao cấp kho, gắn Executor |
+| `HandoverCase` | `HandoverCases` | `HANDOVER_CASES` | Hồ sơ con theo từng phân bổ → **quyền truy cập của Beneficiary** |
+| `HandoverDocument` | `HandoverDocuments` | `HANDOVER_DOCUMENTS` | Giấy chứng tử + bằng chứng do Executor nộp |
+| `LegalVerification` | `LegalVerifications` | `LEGAL_VERIFICATIONS` | Mỗi vòng thẩm định của LegalVerifier |
+| `DigitalSignature` | `DigitalSignatures` | `DIGITAL_SIGNATURES` | Chữ ký số của người thẩm định |
+| `BeneficiaryReceipt` | `BeneficiaryReceipts` | `BENEFICIARY_RECEIPTS` | Beneficiary xác nhận đã nhận |
+| `Notification` | `Notifications` | `NOTIFICATIONS` | Thông báo in-app |
+| `AuditLog` | `AuditLogs` | `AUDIT_LOGS` | Nhật ký kiểm toán (append-only) |
+| `SubscriptionPlan` | `SubscriptionPlans` | `SUBSCRIPTION_PLANS` | Gói dịch vụ — *phase sau* |
+| `UserSubscription` | `UserSubscriptions` | `USER_SUBSCRIPTIONS` | Gói của user — *phase sau* |
+| `PaymentTransaction` | `PaymentTransactions` | `PAYMENT_TRANSACTIONS` | Giao dịch thanh toán — *phase sau* |
+| `Conversation` | `Conversations` | `CONVERSATIONS` | Kênh trao đổi theo hồ sơ Executor ↔ LegalVerifier (EXE-5) |
+| `Message` | `Messages` | `MESSAGES` | Tin nhắn trong kênh trao đổi (REST; realtime làm sau) |
+
+## 2. Entity theo từng luồng
+
+### Luồng 1 — Đăng ký, đăng nhập, 2FA, Google, refresh token (Sprint 2)
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `User` | W | Tạo tài khoản (luôn role Owner), cập nhật trạng thái |
+| `Role`, `User.Roles` | R/W | Gán role Owner khi đăng ký; đọc role đưa vào JWT |
+| `Authentication` | W | Lưu hash mật khẩu, `FailedLoginCount`, `LockedUntil`, `LastLoginAt` |
+| `TwoFactorAuth` | R/W | Bật/tắt 2FA, kiểm tra khi đăng nhập |
+| `RefreshToken` | W | Cấp, xoay vòng, thu hồi phiên |
+| `AuditLog` | W | Đăng nhập thành công/thất bại, khóa tài khoản |
+| *(thiếu)* | — | OTP challenge, liên kết Google `sub` — xem review S7, S8 |
+
+### Luồng 2 — Hồ sơ cá nhân & bảo mật tài khoản (Sprint 2)
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `User` | R/W | Xem/sửa họ tên, điện thoại |
+| `Authentication` | W | Đổi mật khẩu |
+| `TwoFactorAuth` | W | Cấu hình 2FA |
+| `RefreshToken` | R/W | Xem/thu hồi phiên đăng nhập |
+| `AuditLog` | R/W | Lịch sử hoạt động của chính mình |
+
+### Luồng 3 — Owner quản lý kho & tài sản (Sprint 3) · OWN-1, OWN-4, OWN-5
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `Vault` | W | Tạo/sửa/đóng kho (scope theo `OwnerId`) |
+| `DigitalAsset` | W | Tạo/sửa/thu hồi tài sản |
+| `AssetDocument` | W | Upload/tải/thu hồi file (mã hóa) |
+| `EncryptionKey` | W | Sinh/wrap khóa mã hóa cho tài sản |
+| `AuditLog` | W | Mọi thao tác |
+| `AuditLog` | R | **OWN-5** lịch sử truy cập vào kho của mình (ai xem/tải gì) |
+| *(thiếu)* | — | `ASSET_DOCUMENTS.DocumentType` cho di chúc/giấy tờ sở hữu (B13); ~~hướng dẫn bàn giao (B14), cột dữ liệu mã hóa (S4)~~ đã thêm vào model |
+| `UserSubscription`, `SubscriptionPlan` | R | *(phase sau)* giới hạn số kho/dung lượng |
+
+### Luồng 4 — Owner phân bổ tài sản cho người thụ hưởng (Sprint 4) · OWN-2
+
+"Nhóm tài sản" = kho (G2): chỉ định cho cả kho = tạo `BeneficiaryAssignment` cho mọi tài sản Active trong kho.
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `BeneficiaryAssignment` | W | Tạo/sửa % phân bổ, thu hồi (tổng ≤ 100%/tài sản) |
+| `User` | R | Tìm người thụ hưởng theo email (phải có tài khoản — xem review B7) |
+| `User.Roles` | W | Gán thêm role Beneficiary |
+| `DigitalAsset`, `Vault` | R | Kiểm tra tài sản thuộc kho của Owner |
+| `Notification`, `AuditLog` | W | Báo người thụ hưởng, ghi nhật ký |
+
+### Luồng 5 — Phân công Executor (Owner chỉ định / hệ thống random) (Sprint 4) · OWN-6
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `ExecutorAssignment` | W | Lưu phân công (Pending → Active / Declined / Revoked) |
+| `User`, `User.Roles`, `Authentication` | R | Lọc Executor đủ điều kiện: role Executor, Active, không bị khóa, không phải Owner |
+| `BeneficiaryAssignment` | R | Loại người đang là Beneficiary của kho (xung đột lợi ích) |
+| `Vault` | R | Kiểm tra quyền Owner, trạng thái kho |
+| `Notification`, `AuditLog` | W | Báo Executor/Owner; audit cách chọn (chỉ định/random) |
+
+### Luồng 6 — Xác nhận còn sống & dead-man switch (Sprint 6) · OWN-3, EXE-1
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `ProofOfLife` | W | Owner bấm "Tôi còn sống"; job đổi Warning/Triggered |
+| `Vault` | R | Lấy các kho Active của Owner khi quá hạn |
+| `HandoverRequest` | W | Job mở hồ sơ (`RequestType = DeadManSwitch`) |
+| `Notification`, `AuditLog` | W | Nhắc Owner, báo mở hồ sơ |
+
+### Luồng 7 — Executor xử lý hồ sơ bàn giao (Sprint 5) · EXE-2, EXE-3, EXE-4
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `HandoverRequest` | W | Mở hồ sơ (báo tử), nhận/từ chối, nộp thẩm định, hoàn tất |
+| `HandoverCase` | W | Tạo một case cho mỗi phân bổ Active của kho |
+| `HandoverDocument` | W | **Chỉ Executor được giao** nộp giấy chứng tử & bằng chứng (`UploadedBy` = Executor) |
+| `ExecutorAssignment` | R | Kiểm tra Executor là người được giao, assignment Active |
+| `BeneficiaryAssignment`, `DigitalAsset`, `Vault` | R | Danh sách tài sản/người nhận trong hồ sơ (không xem nội dung bí mật) + **hướng dẫn bàn giao** của Owner (EXE-2, cột `HandoverInstructionsEncrypted`) |
+| `HandoverCase`, `BeneficiaryReceipt` | R | **EXE-4** tiến độ bàn giao từng tài sản cho từng người thụ hưởng |
+| `Notification`, `AuditLog` | W | Báo Owner/LegalVerifier; audit upload giấy chứng tử |
+
+### Luồng 8 — LegalVerifier thẩm định (Sprint 5) · LEG-1 → LEG-4
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `LegalVerification` | W | Tạo vòng thẩm định khi nộp; Approve / Reject / Additional_Info |
+| `DigitalSignature` | W | **LEG-3** ký xác nhận điện tử khi Approve (khóa của verifier — *thiếu* `SIGNING_KEYS`, B15) |
+| *(adapter)* `ISignatureService` | — | **LEG-2** xác thực chữ ký số của tài liệu được tải lên (mock, G4) |
+| `HandoverRequest` | W | Chuyển trạng thái hồ sơ theo quyết định |
+| `HandoverDocument`, `AssetDocument` | R | Xem/tải bằng chứng và tài liệu tài sản trong phạm vi hồ sơ |
+| `User`, `User.Roles` | R | Chọn verifier đủ điều kiện, không xung đột lợi ích |
+| `ProofOfLife` | R | Hiển thị lần xác nhận còn sống gần nhất của Owner |
+| `Notification`, `AuditLog` | W | Báo Executor/Owner; audit quyết định |
+
+### Luồng 9 — Beneficiary nhận tài sản (Sprint 5) · BEN-1 → BEN-4
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `HandoverCase` | R/W | **Nguồn quyền**: chỉ thấy case của chính mình sau khi hồ sơ được duyệt; chuyển `Received` |
+| `BeneficiaryAssignment` | R | Xác định tài sản và % được nhận |
+| `DigitalAsset`, `AssetDocument`, `EncryptionKey` | R | Giải mã và xem/tải đúng tài sản được cấp |
+| `BeneficiaryReceipt` | W | Xác nhận đã nhận kèm ghi chú |
+| *(thiếu)* `KYC_VERIFICATIONS` + `IKycProvider` (mock) | W | **BEN-2** xác thực danh tính (KYC) trước lần xem đầu, cộng OTP step-up (B16) |
+| `HandoverRequest` | R | Kiểm tra trạng thái đã Approved/Completed |
+| `AuditLog` | W | Mỗi lần xem/tải, xác nhận nhận |
+
+### Luồng 10 — Thông báo (mọi sprint)
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `Notification` | R/W | Danh sách, đếm chưa đọc, đánh dấu đã đọc (chỉ của chính mình) |
+| `HandoverCase` | R | Liên kết thông báo với hồ sơ (FK `HandoverId`) |
+
+### Luồng 11 — Admin (Sprint 7) · ADM-1 → ADM-4
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `User`, `Role`, `User.Roles` | W | Tạo tài khoản Executor/LegalVerifier, đổi role, khóa/mở khóa |
+| `Authentication`, `RefreshToken` | W | Khóa đăng nhập, thu hồi phiên khi khóa tài khoản |
+| `ExecutorAssignment`, `HandoverRequest`, `LegalVerification` | R/W | Xem toàn bộ hồ sơ, phân công lại, hủy có lý do |
+| `AuditLog` | R/W | Tra cứu nhật ký; mọi hành động Admin đều được ghi |
+| *(thiếu)* `SECURITY_ALERTS` | R/W | **ADM-2** xem/xử lý cảnh báo truy cập bất thường (B17) |
+| *(thiếu)* `SYSTEM_SETTINGS` | W | **ADM-3** chính sách mã hóa, sao lưu, mặc định Dead Man's Switch (B9) |
+| *(thiếu)* `INTEGRATION_SETTINGS` | W | **ADM-4** eKYC, chữ ký số, công chứng điện tử (mock, B18) |
+| `Role` | R | **ADM-1** ma trận quyền theo role (chỉ đọc, role cố định — G5) |
+| `SubscriptionPlan`, `PaymentTransaction` | R/W | *(phase sau)* quản lý gói và thanh toán |
+
+### Luồng 12 — Audit (xuyên suốt)
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `AuditLog` | W (append-only) | Ghi trong **cùng transaction** với thay đổi nghiệp vụ (qua `ITransactionManager`) |
+
+### Luồng 13 — Gói dịch vụ & thanh toán (*phase sau*)
+`SubscriptionPlan`, `UserSubscription`, `PaymentTransaction`, `User`.
+
+### Luồng 14 — Trao đổi Executor ↔ LegalVerifier theo hồ sơ (Sprint 5) · EXE-5
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `Conversation` | W | Mỗi hồ sơ một kênh (`RequestId`), tạo khi hồ sơ được gửi thẩm định |
+| `Message` | W | Gửi/đọc tin nhắn qua REST (realtime làm sau) |
+| `HandoverRequest`, `LegalVerification` | R | **Quyền**: chỉ Executor được giao và LegalVerifier được giao của hồ sơ |
+| `HandoverDocument` | W | Tài liệu xác minh trao đổi trong kênh (*thiếu* liên kết tin nhắn ↔ file, B11) |
+| `Notification`, `AuditLog` | W | Báo có tin nhắn mới; audit gửi tài liệu |
+
+### Luồng 15 — Giám sát bảo mật (Sprint 6–7) · ADM-2
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `AuditLog` | R | Job quét theo luật (đăng nhập sai nhiều, tải hàng loạt, bị từ chối lặp lại) |
+| *(thiếu)* `SECURITY_ALERTS` | W | Lưu cảnh báo (B17) |
+| `Notification` | W | Báo Admin |
+
+## 3. Ma trận entity × luồng
+
+| Entity | 1 Auth | 2 Profile | 3 Kho/TS | 4 Phân bổ | 5 Executor | 6 Còn sống | 7 Executor xử lý | 8 Thẩm định | 9 Nhận TS | 10 Thông báo | 11 Admin | 13 Gói | 14 Trao đổi |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| User | W | W | | R | R | | | R | | | W | R | R |
+| Role / USER_ROLES | W | | | W | R | | | R | | | W | | |
+| Authentication | W | W | | | R | | | | | | W | | |
+| TwoFactorAuth | W | W | | | | | | | | | | | |
+| RefreshToken | W | W | | | | | | | | | W | | |
+| Vault | | | W | R | R | R | R | | | | R | | |
+| DigitalAsset | | | W | R | | | R | R | R | | | | |
+| AssetDocument | | | W | | | | | R | R | | | | |
+| EncryptionKey | | | W | | | | | | R | | | | |
+| BeneficiaryAssignment | | | | W | R | | R | | R | | | | |
+| ExecutorAssignment | | | | | W | | R | | | | W | | |
+| ProofOfLife | | | | | | W | | R | | | | | |
+| HandoverRequest | | | | | | W | W | W | R | | W | | R |
+| HandoverCase | | | | | | | W | | W | R | | | |
+| HandoverDocument | | | | | | | W | R | | | | | |
+| LegalVerification | | | | | | | | W | | | W | | |
+| DigitalSignature | | | | | | | | W | | | | | |
+| BeneficiaryReceipt | | | | | | | | | W | | | | |
+| Notification | | | | W | W | W | W | W | | W | | | |
+| AuditLog | W | R | W | W | W | W | W | W | W | | R | | |
+| SubscriptionPlan / UserSubscription / PaymentTransaction | | | R | | | | | | | | W | W | |
+| Conversation / Message | | | | | | | W | W | | | | | W |

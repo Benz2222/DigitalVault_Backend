@@ -1,0 +1,44 @@
+# Local development stack.
+#   docker compose up -d db                  -> PostgreSQL only (normal dev: run the API from the IDE / dotnet run)
+#   docker compose --profile api up --build  -> PostgreSQL + API in a container (http://localhost:8080)
+# Values come from .env (copy .env.example); the defaults below match appsettings.Development.json.
+name: digitalvault
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-digitalvault}
+      POSTGRES_USER: ${POSTGRES_USER:-digitalvault}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-digitalvault_dev}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    profiles: ["api"]
+    build:
+      context: .
+      dockerfile: src/DigitalVault.API/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      # Defaults to the local db container. To use Supabase instead, set API_CONNECTION_STRING in .env.
+      ConnectionStrings__Default: ${API_CONNECTION_STRING:-Host=db;Port=5432;Database=digitalvault;Username=digitalvault;Password=digitalvault_dev}
+      # Auto-apply migrations only for the local db. Set API_MIGRATE_ON_STARTUP=false in .env when using Supabase.
+      Database__MigrateOnStartup: ${API_MIGRATE_ON_STARTUP:-true}
+    ports:
+      - "${API_PORT:-8080}:8080"
+
+volumes:
+  db-data:
