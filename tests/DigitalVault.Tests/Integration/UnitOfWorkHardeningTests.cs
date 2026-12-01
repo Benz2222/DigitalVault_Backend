@@ -6,10 +6,9 @@ using Microsoft.EntityFrameworkCore;
 namespace DigitalVault.Tests.Integration;
 
 /// <summary>Nested-transaction rules, exception translation scope, change tracker handling and deadlock retry.</summary>
-public sealed class UnitOfWorkHardeningTests : LocalDbTestBase
+public sealed class UnitOfWorkHardeningTests : PostgresTestBase
 {
-    private const string IsolationSql =
-        "SELECT CAST(transaction_isolation_level AS int) AS [Value] FROM sys.dm_exec_sessions WHERE session_id = @@SPID";
+    private const string IsolationSql = "SELECT current_setting('transaction_isolation') AS \"Value\"";
 
     private sealed class MyCustomException : Exception
     {
@@ -113,7 +112,7 @@ public sealed class UnitOfWorkHardeningTests : LocalDbTestBase
     {
         await using var ctx = CreateContext();
         var uow = CreateUnitOfWork(ctx);
-        var expected = outer == IsolationLevel.Serializable ? 4 : outer == IsolationLevel.RepeatableRead ? 3 : 2;
+        var expected = outer == IsolationLevel.Serializable ? "serializable" : outer == IsolationLevel.RepeatableRead ? "repeatable read" : "read committed";
 
         var level = await uow.ExecuteInTransactionAsync(async ct =>
         {
@@ -123,7 +122,7 @@ public sealed class UnitOfWorkHardeningTests : LocalDbTestBase
                 ctx.Items.Add(NewItem("inner"));
                 return Task.CompletedTask;
             }, inner, ct);
-            return (await ctx.Database.SqlQueryRaw<int>(IsolationSql).ToListAsync(ct)).Single();
+            return (await ctx.Database.SqlQueryRaw<string>(IsolationSql).ToListAsync(ct)).Single();
         }, outer);
 
         Assert.Equal(["inner", "outer"], await ReadNamesAsync());
@@ -252,10 +251,12 @@ public sealed class UnitOfWorkHardeningTests : LocalDbTestBase
 
         var taskA = Task.Run(() => uowA.ExecuteInTransactionAsync(async ct =>
         {
-            await ctxA.Database.ExecuteSqlAsync($"UPDATE TestItems SET Name = Name WHERE Id = {row1}", ct);
+            // A is never the victim: its own deadlock check would only run after 60 s.
+            await ctxA.Database.ExecuteSqlRawAsync("SET LOCAL deadlock_timeout = '60s'", ct);
+            await ctxA.Database.ExecuteSqlAsync($"UPDATE \"TestItems\" SET \"Name\" = \"Name\" WHERE \"Id\" = {row1}", ct);
             aHoldsRow1.Release();
             await bHoldsRow2.WaitAsync(ct);
-            await ctxA.Database.ExecuteSqlAsync($"UPDATE TestItems SET Name = Name WHERE Id = {row2}", ct);
+            await ctxA.Database.ExecuteSqlAsync($"UPDATE \"TestItems\" SET \"Name\" = \"Name\" WHERE \"Id\" = {row2}", ct);
         }, cancellationToken: timeout.Token));
 
         var taskB = Task.Run(() => uowB.ExecuteInTransactionAsync(async ct =>
@@ -264,15 +265,18 @@ public sealed class UnitOfWorkHardeningTests : LocalDbTestBase
             // Same name on every attempt: if the tracker were not cleared on retry, the stale Added entity
             // from attempt 1 would be inserted again and violate the unique index.
             ctxB.Items.Add(NewItem("b-item"));
-            await ctxB.Database.ExecuteSqlRawAsync("SET DEADLOCK_PRIORITY LOW", ct);
-            await ctxB.Database.ExecuteSqlAsync($"UPDATE TestItems SET Name = Name WHERE Id = {row2}", ct);
+            // PostgreSQL aborts the session whose deadlock check fires first: B checks after 100 ms, so B is the victim.
+            await ctxB.Database.ExecuteSqlRawAsync("SET LOCAL deadlock_timeout = '100ms'", ct);
+            await ctxB.Database.ExecuteSqlAsync($"UPDATE \"TestItems\" SET \"Name\" = \"Name\" WHERE \"Id\" = {row2}", ct);
             if (attempt == 1)
             {
                 bHoldsRow2.Release();
                 await aHoldsRow1.WaitAsync(ct);
+                // Give A time to block on row2 first, so the cycle is complete when B's 100 ms check runs.
+                await Task.Delay(TimeSpan.FromSeconds(2), ct);
             }
 
-            await ctxB.Database.ExecuteSqlAsync($"UPDATE TestItems SET Name = Name WHERE Id = {row1}", ct);
+            await ctxB.Database.ExecuteSqlAsync($"UPDATE \"TestItems\" SET \"Name\" = \"Name\" WHERE \"Id\" = {row1}", ct);
         }, cancellationToken: timeout.Token));
 
         await Task.WhenAll(taskA, taskB);

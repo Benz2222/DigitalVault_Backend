@@ -1,0 +1,63 @@
+using DigitalVault.DAL.Context;
+using DigitalVault.DAL.Entities;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace DigitalVault.Tests.Integration;
+
+/// <summary>The committed migrations apply to an empty PostgreSQL database and match the EF model.</summary>
+public sealed class MigrationTests : IAsyncLifetime
+{
+    private readonly string _database = $"dv_mig_{Guid.NewGuid():N}";
+    private string _connectionString = string.Empty;
+
+    private AppDbContext CreateContext() =>
+        new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(_connectionString).Options);
+
+    public async Task InitializeAsync() => _connectionString = await TestInfrastructure.PostgresContainer.ConnectionStringForAsync(_database);
+
+    public async Task DisposeAsync()
+    {
+        NpgsqlConnection.ClearAllPools();
+        await using var ctx = CreateContext();
+        await ctx.Database.EnsureDeletedAsync();
+    }
+
+    [Fact]
+    public async Task Given_EmptyDatabase_When_MigrateAsync_Then_AppliesInitialCreateWithSeedAndNoPendingModelChanges()
+    {
+        await using var ctx = CreateContext();
+
+        await ctx.Database.MigrateAsync();
+
+        Assert.Empty(await ctx.Database.GetPendingMigrationsAsync());
+        Assert.Contains("InitialCreate", (await ctx.Database.GetAppliedMigrationsAsync()).Single());
+        Assert.False(ctx.Database.HasPendingModelChanges(), "The model differs from the last migration snapshot: add a migration.");
+
+        var roles = await ctx.Roles.AsNoTracking().OrderBy(r => r.RoleId).Select(r => r.RoleName).ToListAsync();
+        Assert.Equal(["Admin", "Owner", "Executor", "Beneficiary", "LegalVerifier"], roles);
+    }
+
+    [Fact]
+    public async Task Given_MigratedDatabase_When_InsertRoleWithoutId_Then_IdentityStartsAfterSeed()
+    {
+        await using var ctx = CreateContext();
+        await ctx.Database.MigrateAsync();
+
+        var role = new Role { RoleName = "Extra" };
+        ctx.Roles.Add(role);
+        await ctx.SaveChangesAsync();
+
+        Assert.Equal(6, role.RoleId);
+    }
+
+    [Fact]
+    public async Task Given_MigratedDatabase_When_MigrateAgain_Then_NoOp()
+    {
+        await using var ctx = CreateContext();
+        await ctx.Database.MigrateAsync();
+        await ctx.Database.MigrateAsync();
+
+        Assert.Equal(5, await ctx.Roles.CountAsync());
+    }
+}

@@ -9,7 +9,7 @@ public partial class EncryptionKey : IHasCreatedAt
 
     public int AssetId { get; set; }
 
-    /// <summary>Wrapped (encrypted) data-encryption key bytes; stored as varbinary(max).</summary>
+    /// <summary>Wrapped (encrypted) data-encryption key bytes; stored as binary data (bytea).</summary>
     public byte[] EncryptedKey { get; set; } = null!;
 
     public string Algorithm { get; set; } = null!;

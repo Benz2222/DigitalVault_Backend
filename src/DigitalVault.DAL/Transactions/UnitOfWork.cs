@@ -1,25 +1,22 @@
 using System.Data;
 using DigitalVault.DAL.Context;
 using DigitalVault.DAL.Exceptions;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 
 namespace DigitalVault.DAL.Transactions;
 
 /// <summary>
 /// <see cref="IUnitOfWork"/> over the scoped <see cref="AppDbContext"/>.
 /// While a transaction is active, raw EF/SQL exceptions always propagate untranslated so the outermost
-/// execution strategy can detect transient errors (e.g. deadlock 1205) and retry the whole operation.
+/// execution strategy can detect transient errors (e.g. deadlock 40P01 / serialization failure 40001) and retry the whole operation.
 /// Translation to Data Access exceptions happens only when no transaction is active, or at the outermost
 /// ExecuteInTransactionAsync after the strategy has finished.
 /// After a failed transaction the change tracker is reset.
 /// </summary>
 public sealed class UnitOfWork : IUnitOfWork
 {
-    private const int SqlUniqueIndexViolation = 2601;
-    private const int SqlUniqueConstraintViolation = 2627;
-
     private readonly AppDbContext _context;
 
     public UnitOfWork(AppDbContext context)
@@ -173,7 +170,7 @@ public sealed class UnitOfWork : IUnitOfWork
     {
         for (var current = ex.InnerException; current is not null; current = current.InnerException)
         {
-            if (current is SqlException { Number: SqlUniqueIndexViolation or SqlUniqueConstraintViolation })
+            if (current is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
                 return true;
             }

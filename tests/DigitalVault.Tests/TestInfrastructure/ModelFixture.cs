@@ -16,7 +16,7 @@ public static class ModelFixture
     private static IModel Build()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlServer("Server=(localdb)\\unused;Database=never_connected;Trusted_Connection=True")
+            .UseNpgsql("Host=localhost;Database=never_connected;Username=unused;Password=unused")
             .Options;
         using var ctx = new AppDbContext(options);
         return ctx.GetService<IDesignTimeModel>().Model;

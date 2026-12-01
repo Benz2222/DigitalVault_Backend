@@ -7,9 +7,9 @@ namespace DigitalVault.DAL.Transactions;
 /// context, so one <see cref="SaveChangesAsync"/> or one transactional operation commits their changes together.
 /// </summary>
 /// <remarks>
-/// Error contract (all implementations): a failed save never leaks EF Core / SQL Server exceptions.
+/// Error contract (all implementations): a failed save never leaks EF Core / database provider exceptions.
 /// <list type="bullet">
-/// <item><see cref="Exceptions.DataConcurrencyException"/> — optimistic concurrency (rowversion) conflict.</item>
+/// <item><see cref="Exceptions.DataConcurrencyException"/> — optimistic concurrency (concurrency stamp) conflict.</item>
 /// <item><see cref="Exceptions.DataConflictException"/> — unique index / primary key violation.</item>
 /// <item><see cref="Exceptions.DataAccessException"/> — any other database update failure.</item>
 /// </list>

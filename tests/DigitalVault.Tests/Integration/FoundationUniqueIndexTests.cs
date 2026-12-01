@@ -7,12 +7,12 @@ using Microsoft.EntityFrameworkCore;
 namespace DigitalVault.Tests.Integration;
 
 /// <summary>I2-I8: unique, filtered unique and one-to-one constraints. Violations must be DataConflictException.</summary>
-public sealed class FoundationUniqueIndexTests : IClassFixture<LocalDbFixture>
+public sealed class FoundationUniqueIndexTests : IClassFixture<PostgresFixture>
 {
-    private readonly LocalDbFixture _db;
+    private readonly PostgresFixture _db;
     private readonly GraphBuilder _g;
 
-    public FoundationUniqueIndexTests(LocalDbFixture db)
+    public FoundationUniqueIndexTests(PostgresFixture db)
     {
         _db = db;
         _g = new GraphBuilder(() => db.CreateContext());

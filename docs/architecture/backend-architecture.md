@@ -1,7 +1,7 @@
 # Backend Architecture — DigitalVault
 
 > Trạng thái: **Approved — user chốt 01/12/2026** (Sprint 0). Blueprint, chưa tạo solution/project.
-> Quyết định kiến trúc (user chốt 01/12/2026): **Traditional 3-Layer Architecture** — Presentation (API) → Business Logic (BLL) → Data Access (DAL). Runtime **.NET 10 LTS**, EF Core 10, SQL Server.
+> Quyết định kiến trúc (user chốt 01/12/2026): **Traditional 3-Layer Architecture** — Presentation (API) → Business Logic (BLL) → Data Access (DAL). Runtime **.NET 10 LTS**, EF Core 10, **PostgreSQL** (Npgsql; chuyển từ SQL Server 01/12/2026 — local Docker + Supabase).
 
 ## 1. Lựa chọn kiến trúc
 
@@ -61,7 +61,7 @@ flowchart TB
     SV --> WF
     SV --> RU
     RP --> CTX
-    CTX --> DB[(SQL Server)]
+    CTX --> DB[(PostgreSQL)]
     ST --> FS[(Encrypted files)]
 ```
 
@@ -202,7 +202,7 @@ Thành phần chính:
 | `GlobalExceptionHandler` | `API/ExceptionHandling` | `AppException` → ProblemDetails 400/403/404/409/422; `BadHttpRequestException` → status của nó (400/413…); `DataStoreException` và lỗi khác → 500 không lộ chi tiết. Production chỉ log tên type + mã lỗi SQL + traceId (không log message có thể chứa dữ liệu) |
 
 Quy tắc dùng:
-- **Retry tự động:** `UseSqlServer(... EnableRetryOnFailure(3, 5s))`. Transaction chạy trong execution strategy nên lỗi tạm thời (ví dụ deadlock 1205) được chạy lại **toàn bộ operation**, change tracker được xóa trước mỗi lần thử lại (đã có test deadlock thật trên LocalDB). Vì vậy operation phải **tự load dữ liệu bên trong** và **không có side effect bên ngoài**.
+- **Retry tự động:** `UseNpgsql(... EnableRetryOnFailure(3, 5s))`. Transaction chạy trong execution strategy nên lỗi tạm thời (deadlock `40P01`, serialization failure `40001`) được chạy lại **toàn bộ operation**, change tracker được xóa trước mỗi lần thử lại (đã có test deadlock thật trên PostgreSQL/Testcontainers). Vì vậy operation phải **tự load dữ liệu bên trong** và **không có side effect bên ngoài**.
 - **Chỉ lời gọi ngoài cùng dịch exception:** bên trong transaction đang mở (lời gọi lồng nhau hoặc `SaveChangesAsync` trong operation), lỗi EF/SQL đi lên dạng gốc để execution strategy nhận diện lỗi tạm thời; lời gọi ngoài cùng mới chuyển thành exception DAL/BLL.
 - **Lồng nhau:** gọi `ExecuteAsync` khi đã có transaction thì operation **tham gia transaction ngoài** (không tạo transaction con, không commit riêng). Isolation bằng hoặc yếu hơn → join; **chặt hơn → `InvalidOperationException`**. Lời gọi ngoài cùng phải chọn isolation chặt nhất cần dùng.
 - **Sau khi transaction thất bại** change tracker được reset; commit dùng `acceptAllChangesOnSuccess: false` rồi `AcceptAllChanges()` sau khi commit thành công.
@@ -260,7 +260,7 @@ Options pattern + `ValidateOnStart()`: `JwtOptions`, `EncryptionOptions`, `Stora
 | API validation (hình thức) | API/Validators (FluentValidation) + ValidationFilter | Email hợp lệ, `name` ≤ 100, `percentage` 0–100 | 400 `ValidationProblemDetails` |
 | File upload | API kiểm tra size cơ bản; BLL kiểm tra allowlist + **magic bytes** | ≤ 10 MB, PDF/PNG/JPEG | 413 / 415 |
 | Business validation | BLL services/rules | Tổng phân bổ > 100%, Executor không eligible, sai trạng thái case | 422 / 409 |
-| Data integrity | DAL (constraint, unique index, rowversion) | Trùng email, 2 case mở cùng vault | 409 |
+| Data integrity | DAL (constraint, unique index, ConcurrencyStamp) | Trùng email, 2 case mở cùng vault | 409 |
 
 ## 11. Error handling
 
@@ -317,10 +317,10 @@ URL prefix cố định `/api/v1`, không cài package versioning ở MVP.
 | Thư mục | Công cụ | Phạm vi |
 | --- | --- | --- |
 | `Unit/` | xUnit | Service BLL với repository fake (viết tay), rules, state machine, security (hash/OTP/mã hóa), random với `IRandomProvider` fake |
-| `Integration/` | xUnit + `WebApplicationFactory<Program>` + DB test | Gọi HTTP thật qua pipeline; repository/constraint/concurrency trên SQL Server test; workflow end-to-end |
+| `Integration/` | xUnit + `WebApplicationFactory<Program>` + DB test | Gọi HTTP thật qua pipeline; repository/constraint/concurrency trên PostgreSQL (Testcontainers); workflow end-to-end |
 | `Architecture/` | xUnit + reflection | API không tham chiếu DAL; controller không inject `AppDbContext`/repository |
 
-DB cho integration test: **SQL Server LocalDB** (R7 đã chốt). Mỗi lần chạy test tạo database riêng bằng migrations rồi xóa khi xong; không dùng database dev/dùng chung.
+DB cho integration test: **PostgreSQL qua Testcontainers** (thay R7 = LocalDB sau khi chuyển provider). Một container `postgres:17` cho cả lần chạy, mỗi test class một database riêng, xóa khi xong; không dùng database dev/dùng chung.
 
 ## 18. Package baseline (đã cài: EF Core SqlServer 10.0.15, xUnit, Mvc.Testing 10.0.15; còn lại cài theo sprint)
 
@@ -333,7 +333,8 @@ DB cho integration test: **SQL Server LocalDB** (R7 đã chốt). Mỗi lần ch
 | BLL | `Google.Apis.Auth` | Validate Google ID token |
 | BLL | `MailKit` | SMTP |
 | BLL | `Otp.NET` *(tùy chọn)* | TOTP, hoặc tự viết theo RFC 6238 |
-| DAL | `Microsoft.EntityFrameworkCore.SqlServer`, `Microsoft.EntityFrameworkCore.Design` | SQL Server, migrations |
+| DAL | `Npgsql.EntityFrameworkCore.PostgreSQL`, `Microsoft.EntityFrameworkCore.Design` | PostgreSQL, migrations |
+| Tests | `Testcontainers.PostgreSql` | Postgres tạm cho integration test |
 | Tests | `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, `Microsoft.AspNetCore.Mvc.Testing` | Test |
 
 Không dùng (trừ khi user duyệt): Clean Architecture layers, CQRS, MediatR, DDD aggregates, AutoMapper, generic repository, Serilog, microservices.

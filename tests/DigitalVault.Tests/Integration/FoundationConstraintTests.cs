@@ -7,12 +7,12 @@ using Microsoft.EntityFrameworkCore;
 namespace DigitalVault.Tests.Integration;
 
 /// <summary>I1: CHECK constraints (violations surface as a non-conflict DataAccessException) and valid boundary values.</summary>
-public sealed class FoundationConstraintTests : IClassFixture<LocalDbFixture>
+public sealed class FoundationConstraintTests : IClassFixture<PostgresFixture>
 {
-    private readonly LocalDbFixture _db;
+    private readonly PostgresFixture _db;
     private readonly GraphBuilder _g;
 
-    public FoundationConstraintTests(LocalDbFixture db)
+    public FoundationConstraintTests(PostgresFixture db)
     {
         _db = db;
         _g = new GraphBuilder(() => db.CreateContext());
@@ -103,8 +103,8 @@ public sealed class FoundationConstraintTests : IClassFixture<LocalDbFixture>
         var user = await _g.UserAsync();
         await using (var ctx = _db.CreateContext())
         {
-            var ex = await Assert.ThrowsAnyAsync<Microsoft.Data.SqlClient.SqlException>(() => ctx.Database.ExecuteSqlRawAsync(
-                "UPDATE USERS SET Status = 'Bogus' WHERE UserId = {0}", user.UserId));
+            var ex = await Assert.ThrowsAnyAsync<Npgsql.PostgresException>(() => ctx.Database.ExecuteSqlRawAsync(
+                "UPDATE \"USERS\" SET \"Status\" = 'Bogus' WHERE \"UserId\" = {0}", user.UserId));
             Assert.Contains("CK_USERS_Status", FullMessage(ex));
         }
 

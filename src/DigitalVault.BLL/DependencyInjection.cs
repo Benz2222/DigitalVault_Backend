@@ -13,7 +13,18 @@ public static class DependencyInjection
     public static IServiceCollection AddBusinessLogic(this IServiceCollection services, string connectionString)
     {
         services.AddDataAccess(connectionString);
+        return services.AddBusinessCore();
+    }
 
+    /// <summary>Registers the business logic layer; the connection string is resolved lazily from the service provider.</summary>
+    public static IServiceCollection AddBusinessLogic(this IServiceCollection services, Func<IServiceProvider, string> connectionString)
+    {
+        services.AddDataAccess(connectionString);
+        return services.AddBusinessCore();
+    }
+
+    private static IServiceCollection AddBusinessCore(this IServiceCollection services)
+    {
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<IRandomProvider, CryptoRandomProvider>();

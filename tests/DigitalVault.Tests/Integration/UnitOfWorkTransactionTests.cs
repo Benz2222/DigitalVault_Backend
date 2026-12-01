@@ -7,10 +7,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DigitalVault.Tests.Integration;
 
-public sealed class UnitOfWorkTransactionTests : LocalDbTestBase
+public sealed class UnitOfWorkTransactionTests : PostgresTestBase
 {
-    private const string IsolationSql =
-        "SELECT CAST(transaction_isolation_level AS int) AS [Value] FROM sys.dm_exec_sessions WHERE session_id = @@SPID";
+    private const string IsolationSql = "SELECT current_setting('transaction_isolation') AS \"Value\"";
 
     private sealed class MyCustomException : Exception
     {
@@ -70,15 +69,15 @@ public sealed class UnitOfWorkTransactionTests : LocalDbTestBase
     }
 
     [Theory]
-    [InlineData(IsolationLevel.Serializable, 4)]
-    [InlineData(IsolationLevel.ReadCommitted, 2)]
-    public async Task Given_IsolationLevel_When_ExecuteInTransaction_Then_LevelAppliedToSession(IsolationLevel level, int expected)
+    [InlineData(IsolationLevel.Serializable, "serializable")]
+    [InlineData(IsolationLevel.ReadCommitted, "read committed")]
+    public async Task Given_IsolationLevel_When_ExecuteInTransaction_Then_LevelAppliedToSession(IsolationLevel level, string expected)
     {
         await using var ctx = CreateContext();
         var uow = CreateUnitOfWork(ctx);
 
         var actual = await uow.ExecuteInTransactionAsync(
-            async ct => (await ctx.Database.SqlQueryRaw<int>(IsolationSql).ToListAsync(ct)).Single(),
+            async ct => (await ctx.Database.SqlQueryRaw<string>(IsolationSql).ToListAsync(ct)).Single(),
             level);
 
         Assert.Equal(expected, actual);
@@ -91,9 +90,9 @@ public sealed class UnitOfWorkTransactionTests : LocalDbTestBase
         var uow = CreateUnitOfWork(ctx);
 
         var actual = await uow.ExecuteInTransactionAsync(
-            async ct => (await ctx.Database.SqlQueryRaw<int>(IsolationSql).ToListAsync(ct)).Single());
+            async ct => (await ctx.Database.SqlQueryRaw<string>(IsolationSql).ToListAsync(ct)).Single());
 
-        Assert.Equal(2, actual);
+        Assert.Equal("read committed", actual);
     }
 
     [Fact]

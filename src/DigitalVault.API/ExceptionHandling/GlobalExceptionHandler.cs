@@ -89,22 +89,22 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             return;
         }
 
-        // Exception messages can contain PII (e.g. SQL values): log only type names and the SQL error number.
+        // Exception messages can contain PII (e.g. SQL values): log only type names and the database error code (SQLSTATE).
         var innermost = exception;
-        int? sqlNumber = null;
+        string? sqlState = null;
         for (var current = exception; current is not null; current = current.InnerException)
         {
             innermost = current;
-            if (sqlNumber is null && current.GetType().FullName == "Microsoft.Data.SqlClient.SqlException"
-                && current.GetType().GetProperty("Number")?.GetValue(current) is int number)
+            if (sqlState is null && current.GetType().FullName == "Npgsql.PostgresException"
+                && current.GetType().GetProperty("SqlState")?.GetValue(current) is string state)
             {
-                sqlNumber = number;
+                sqlState = state;
             }
         }
 
         _logger.LogError(
-            "Unhandled exception of type {ExceptionType} (innermost {InnermostType}, SQL error {SqlErrorNumber}). TraceId {TraceId}",
-            exception.GetType().FullName, innermost.GetType().FullName, sqlNumber, traceId);
+            "Unhandled exception of type {ExceptionType} (innermost {InnermostType}, SQLSTATE {SqlState}). TraceId {TraceId}",
+            exception.GetType().FullName, innermost.GetType().FullName, sqlState, traceId);
     }
 
     private static string TitleFor(int status) => status switch
