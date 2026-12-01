@@ -1,0 +1,62 @@
+namespace DigitalVault.BLL.Exceptions;
+
+/// <summary>Base class for application (business) exceptions mapped to ProblemDetails by the API.</summary>
+public abstract class AppException : Exception
+{
+    protected AppException(string message, string code, Exception? innerException = null)
+        : base(message, innerException)
+    {
+        Code = code;
+    }
+
+    /// <summary>Stable machine-readable error code.</summary>
+    public string Code { get; }
+}
+
+public sealed class ValidationException : AppException
+{
+    public ValidationException(string message, IReadOnlyDictionary<string, string[]>? errors = null,
+        string code = "VALIDATION_FAILED", Exception? innerException = null)
+        : base(message, code, innerException)
+    {
+        Errors = errors ?? new Dictionary<string, string[]>();
+    }
+
+    /// <summary>Field name to error messages.</summary>
+    public IReadOnlyDictionary<string, string[]> Errors { get; }
+}
+
+public sealed class NotFoundException : AppException
+{
+    public NotFoundException(string message = "The requested resource was not found.",
+        string code = "NOT_FOUND", Exception? innerException = null)
+        : base(message, code, innerException) { }
+}
+
+public sealed class ForbiddenException : AppException
+{
+    public ForbiddenException(string message = "You are not allowed to perform this action.",
+        string code = "FORBIDDEN", Exception? innerException = null)
+        : base(message, code, innerException) { }
+}
+
+public sealed class ConflictException : AppException
+{
+    public ConflictException(string message = "The request conflicts with the current state of the resource.",
+        string code = "CONFLICT", Exception? innerException = null)
+        : base(message, code, innerException) { }
+}
+
+public sealed class BusinessRuleException : AppException
+{
+    public BusinessRuleException(string message,
+        string code = "BUSINESS_RULE_VIOLATION", Exception? innerException = null)
+        : base(message, code, innerException) { }
+}
+
+/// <summary>Unexpected data store failure; the API returns a generic 500 without internal details.</summary>
+public sealed class DataStoreException : AppException
+{
+    public DataStoreException(Exception? innerException = null)
+        : base("A data store error occurred.", "DATA_STORE_ERROR", innerException) { }
+}
