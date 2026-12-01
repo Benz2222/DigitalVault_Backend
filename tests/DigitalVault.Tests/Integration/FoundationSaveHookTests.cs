@@ -9,15 +9,15 @@ using Microsoft.EntityFrameworkCore;
 namespace DigitalVault.Tests.Integration;
 
 /// <summary>I10-I13: concurrency stamps, timestamp hook with a fixed clock, append-only AuditLog, UTC handling.</summary>
-public sealed class FoundationSaveHookTests : IClassFixture<LocalDbFixture>
+public sealed class FoundationSaveHookTests : IClassFixture<PostgresFixture>
 {
     private static readonly DateTime Now1 = new(2026, 3, 1, 8, 30, 0, DateTimeKind.Utc);
     private static readonly DateTime Now2 = new(2026, 3, 2, 9, 45, 0, DateTimeKind.Utc);
 
-    private readonly LocalDbFixture _db;
+    private readonly PostgresFixture _db;
     private readonly GraphBuilder _g;
 
-    public FoundationSaveHookTests(LocalDbFixture db)
+    public FoundationSaveHookTests(PostgresFixture db)
     {
         _db = db;
         _g = new GraphBuilder(() => db.CreateContext());

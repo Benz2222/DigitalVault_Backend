@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DigitalVault.Tests.Integration;
@@ -14,12 +16,20 @@ public sealed class ApiHostTests
 {
     // The health endpoint and exception handling never open a connection, so this database is never created.
     private const string DummyConn =
-        "Server=(localdb)\\MSSQLLocalDB;Database=DigitalVault_Test_Dummy_NeverConnected;Trusted_Connection=True;TrustServerCertificate=True";
+        "Host=localhost;Port=1;Database=dv_never_connected;Username=unused;Password=unused;Timeout=1";
 
     private sealed class ConfiguredFactory(string connectionString) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
-            => builder.UseSetting("ConnectionStrings:Default", connectionString);
+            => builder
+                .UseSetting("ConnectionStrings:Default", connectionString)
+                // Development appsettings enable migrate-on-startup; these tests never touch a database.
+                .UseSetting("Database:MigrateOnStartup", "false")
+                .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:Default"] = connectionString,
+                    ["Database:MigrateOnStartup"] = "false",
+                }));
     }
 
     private sealed class ThrowingStartupFilter : IStartupFilter
@@ -85,6 +95,32 @@ public sealed class ApiHostTests
         var ex = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
 
         Assert.Contains("'Default'", ex.Message);
+    }
+
+    private sealed class DevOverrideFactory(string connectionString) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+            => builder
+                .UseEnvironment("Development")
+                .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:Default"] = connectionString,
+                    ["Database:MigrateOnStartup"] = "false",
+                }));
+    }
+
+    [Fact]
+    public async Task Given_DevelopmentHost_When_ConfigureAppConfigurationOverridesConnectionString_Then_DbContextUsesOverride()
+    {
+        await using var factory = new DevOverrideFactory(DummyConn);
+        using var scope = factory.Services.CreateScope();
+
+        var db = scope.ServiceProvider.GetRequiredService<DigitalVault.DAL.Context.AppDbContext>();
+        var used = new Npgsql.NpgsqlConnectionStringBuilder(db.Database.GetConnectionString());
+
+        Assert.Equal("dv_never_connected", used.Database);
+        Assert.Equal("localhost", used.Host);
+        Assert.Equal(1, used.Port);
     }
 
     [Theory]

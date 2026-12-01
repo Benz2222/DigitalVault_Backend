@@ -7,10 +7,11 @@ public class TestItem
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
-    public byte[] RowVersion { get; set; } = [];
+    /// <summary>PostgreSQL system column xmin used as optimistic concurrency token.</summary>
+    public uint Version { get; set; }
 }
 
-/// <summary>Test-only context deriving from AppDbContext; adds a table with unique index and rowversion.</summary>
+/// <summary>Test-only context deriving from AppDbContext; adds a table with unique index and xmin concurrency token.</summary>
 public sealed class TestDbContext : AppDbContext
 {
     public TestDbContext(DbContextOptions<TestDbContext> options, TimeProvider? timeProvider = null)
@@ -29,7 +30,7 @@ public sealed class TestDbContext : AppDbContext
             b.HasKey(x => x.Id);
             b.Property(x => x.Name).HasMaxLength(100).IsRequired();
             b.HasIndex(x => x.Name).IsUnique();
-            b.Property(x => x.RowVersion).IsRowVersion();
+            b.Property(x => x.Version).HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
         });
     }
 }

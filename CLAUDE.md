@@ -18,7 +18,7 @@ File này là "luật chơi" cho Claude Code và mọi subagent trong repository
 | --- | --- |
 | Ngôn ngữ / runtime | C#, .NET 10 (LTS) — user chốt 01/12/2026 thay cho .NET 8 (đã hết hỗ trợ 10/11/2026) |
 | Web | ASP.NET Core Web API (controllers), REST/JSON, prefix `/api/v1` |
-| ORM / DB | Entity Framework Core 10 (code-first, Fluent API), SQL Server |
+| ORM / DB | Entity Framework Core 10 (code-first, Fluent API, migrations), **PostgreSQL** (Npgsql) — local trong Docker, Supabase cho môi trường chung |
 | Auth | JWT Bearer (access token ngắn hạn) + refresh token xoay vòng, Google OIDC (ID token), 2FA (TOTP / Email OTP) |
 | Validation | FluentValidation ở API (hình thức) + business validation ở BLL |
 | Docs API | Swagger / OpenAPI (Swashbuckle) — chỉ bật ở Development |
@@ -31,7 +31,7 @@ Danh sách package chính thức nằm trong `docs/architecture/backend-architec
 **Traditional 3-Layer Architecture** (user chốt 01/12/2026), phụ thuộc một chiều:
 
 ```
-DigitalVault.API (Presentation)  →  DigitalVault.BLL (Business Logic)  →  DigitalVault.DAL (Data Access)  →  SQL Server
+DigitalVault.API (Presentation)  →  DigitalVault.BLL (Business Logic)  →  DigitalVault.DAL (Data Access)  →  PostgreSQL
 ```
 
 - `src/DigitalVault.API`: controllers, model thuần HTTP (upload form, paging query), middleware, filters, API validation (FluentValidation), Swagger, cấu hình JWT/policies, background jobs. **Không chứa business logic, không truy cập `AppDbContext`/repository/entity.**
@@ -52,7 +52,8 @@ Chi tiết và lý do lựa chọn: `docs/architecture/backend-architecture.md`.
 - Concurrency: `Guid ConcurrencyStamp` do app sinh (portable). **Không dùng `ExecuteUpdate`/`ExecuteDelete`/raw SQL** trên entity có stamp hoặc append-only (bỏ qua hook). SQL đặc thù provider chỉ nằm trong `Context/SqlDialect.cs`.
 - **Entity nào dùng trong luồng nào:** `docs/database/entity-flow-map.md` — đọc trước khi làm một luồng, cập nhật khi đổi schema/luồng.
 - **Đánh giá schema và việc cần sửa:** `docs/database/database-review.md`.
-- Đã chốt (Q1–Q5, `docs/database/database-review.md` §6): schema là **file trong dự án**; hiện dev trên **SQL Server**, sau chuyển **Supabase PostgreSQL + Docker** → tránh tính năng chỉ có ở SQL Server. Khóa `int`; Beneficiary bắt buộc có tài khoản; tên status theo DB; sửa các mục nền tảng trong model trước migration đầu tiên (chưa làm — chờ lệnh).
+- Đã chốt (Q1–Q5, `docs/database/database-review.md` §6): schema là **file trong dự án** (EF migrations trong `src/DigitalVault.DAL/Migrations`); khóa `int`; Beneficiary bắt buộc có tài khoản; tên status theo DB. Đã chuyển sang **PostgreSQL** (01/12/2026): mỗi dev chạy Postgres local bằng `docker compose`, Supabase dùng cho môi trường chung qua connection string. DB SQL Server cũ (`DigitalVaultDB`) chỉ còn để tham khảo.
+- Đổi schema = sửa model rồi tạo migration mới (lệnh ở §5); **không sửa migration đã chia sẻ cho team**.
 
 ## 2. Coding conventions
 
@@ -137,23 +138,24 @@ Main Claude đóng vai trò **Tech Lead** và chịu trách nhiệm cuối cùng
 
 ## 5. Build & test
 
-.NET 10 SDK (10.0.403, pin trong `global.json`) được cài ở `%USERPROFILE%\.dotnet`, **không** nằm trên PATH mặc định (`dotnet` trên PATH là SDK 8/9). Trước khi chạy lệnh:
+Hướng dẫn đầy đủ cho đồng đội: `README.md`. Tóm tắt:
+
+- **Yêu cầu:** Docker Desktop đang chạy; .NET SDK 10.0.4xx (pin trong `global.json`). Trên máy hiện tại SDK nằm ở `D:\DevTools\dotnet` (dời khỏi ổ C 01/12/2026), không có trên PATH mặc định; NuGet cache ở `D:\DevCache\nuget\packages` (biến user `NUGET_PACKAGES`):
 
 ```bash
-export PATH="/c/Users/VICTUS/.dotnet:$PATH"; export DOTNET_ROOT="C:/Users/VICTUS/.dotnet"   # Git Bash
+export PATH="/d/DevTools/dotnet:$PATH"; export DOTNET_ROOT="D:/DevTools/dotnet"   # Git Bash
 ```
 
-```powershell
-$env:PATH = "$env:USERPROFILE\.dotnet;$env:PATH"; $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"   # PowerShell
-```
+- **Chạy dev:** `cp .env.example .env` → `docker compose up -d db` → `dotnet tool restore` → `dotnet run --project src/DigitalVault.API` (Development tự apply migration; connection string Postgres local nằm trong `appsettings.Development.json` — chỉ là credential của container dev, không phải secret).
+- **Chạy cả API trong Docker:** `docker compose --profile api up --build` (cổng 8080).
+- **Test:** `dotnet test` — dùng **Testcontainers** (tự bật container `postgres:17` tạm, mỗi test class một database riêng, xóa sau khi chạy). Cần Docker đang chạy.
+  - Test host/API không được dựa vào user-secrets của Development — dùng override `ConfigureAppConfiguration`/`UseSetting` (đã được tôn trọng) và không bao giờ trỏ test vào DB thật.
+- **Migration mới:** `dotnet tool run dotnet-ef migrations add <Name> --project src/DigitalVault.DAL` (DAL có design-time factory; không thêm `--startup-project` vì API không được tham chiếu EF Design).
+- **Supabase / DB thật:** credential chỉ đặt trong `.env` (cho compose) hoặc `dotnet user-secrets set "ConnectionStrings:Default" "<conn>" --project src/DigitalVault.API` — **không commit**.
 
-Connection string dev đặt bằng User Secrets: `dotnet user-secrets set "ConnectionStrings:Default" "<conn>" --project src/DigitalVault.API`. Integration test dùng LocalDB `(localdb)\MSSQLLocalDB`, mỗi test class tạo và xóa database riêng.
-
-```powershell
-dotnet restore
+```bash
 dotnet build
 dotnet test
-dotnet run --project src/DigitalVault.API
 ```
 
 Báo cáo kết quả thực tế của các lệnh; nếu fail thì đưa output, không che giấu.

@@ -7,12 +7,12 @@ using Microsoft.EntityFrameworkCore;
 namespace DigitalVault.Tests.Integration;
 
 /// <summary>I9: Restrict protects evidence/history; only the technical USERS cascades remove rows. Plus role seed.</summary>
-public sealed class FoundationDeleteBehaviourTests : IClassFixture<LocalDbFixture>
+public sealed class FoundationDeleteBehaviourTests : IClassFixture<PostgresFixture>
 {
-    private readonly LocalDbFixture _db;
+    private readonly PostgresFixture _db;
     private readonly GraphBuilder _g;
 
-    public FoundationDeleteBehaviourTests(LocalDbFixture db)
+    public FoundationDeleteBehaviourTests(PostgresFixture db)
     {
         _db = db;
         _g = new GraphBuilder(() => db.CreateContext());
@@ -153,7 +153,7 @@ public sealed class FoundationDeleteBehaviourTests : IClassFixture<LocalDbFixtur
         Assert.False(await read.Authentications.AnyAsync(a => a.UserId == user.UserId));
         Assert.False(await read.TwoFactorAuths.AnyAsync(a => a.UserId == user.UserId));
         Assert.False(await read.RefreshTokens.AnyAsync(a => a.UserId == user.UserId));
-        var links = await read.Database.SqlQuery<int>($"SELECT COUNT(*) AS [Value] FROM USER_ROLES WHERE UserId = {user.UserId}").SingleAsync();
+        var links = await read.Database.SqlQuery<int>($"SELECT COUNT(*)::int AS \"Value\" FROM \"USER_ROLES\" WHERE \"UserId\" = {user.UserId}").SingleAsync();
         Assert.Equal(0, links);
         Assert.True(await read.Roles.AnyAsync(r => r.RoleName == "Executor"));
     }

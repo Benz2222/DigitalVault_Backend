@@ -8,7 +8,7 @@ namespace DigitalVault.DAL;
 
 public static class DependencyInjection
 {
-    /// <summary>Registers <see cref="AppDbContext"/> (SQL Server, transient-failure retry) and <see cref="IUnitOfWork"/>.</summary>
+    /// <summary>Registers <see cref="AppDbContext"/> (PostgreSQL/Npgsql, transient-failure retry) and <see cref="IUnitOfWork"/>.</summary>
     public static IServiceCollection AddDataAccess(this IServiceCollection services, string connectionString)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -17,11 +17,24 @@ public static class DependencyInjection
             throw new ArgumentException("A database connection string is required.", nameof(connectionString));
         }
 
+        return services.AddDataAccess(_ => connectionString);
+    }
+
+    /// <summary>
+    /// Same as the string overload, but the connection string is resolved lazily from the service provider
+    /// (so the host's FINAL configuration, including test overrides, is the one used).
+    /// </summary>
+    public static IServiceCollection AddDataAccess(this IServiceCollection services, Func<IServiceProvider, string> connectionString)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(connectionString);
+
         services.TryAddSingleton(TimeProvider.System);
-        services.AddDbContext<AppDbContext>(o => o.UseSqlServer(
-            connectionString,
-            sql => sql.EnableRetryOnFailure(maxRetryCount: 3, maxRetryDelay: TimeSpan.FromSeconds(5), errorNumbersToAdd: null)));
+        services.AddDbContext<AppDbContext>((sp, o) => o.UseNpgsql(
+            connectionString(sp),
+            npgsql => npgsql.EnableRetryOnFailure(maxRetryCount: 3, maxRetryDelay: TimeSpan.FromSeconds(5), errorCodesToAdd: null)));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<IDatabaseMigrator, DatabaseMigrator>();
         return services;
     }
 }
