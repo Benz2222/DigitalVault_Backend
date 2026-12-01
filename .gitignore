@@ -1,0 +1,35 @@
+# Build output
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+artifacts/
+TestResults/
+*.trx
+coverage*.xml
+
+# IDE
+.vs/
+.vscode/*
+!.vscode/extensions.json
+*.user
+*.suo
+.idea/
+
+# Secrets & local config (use User Secrets / environment variables)
+appsettings.*.local.json
+*.pfx
+*.p12
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets*.json
+
+# Runtime data (encrypted file storage)
+App_Data/
+storage/
+
+# Claude Code local settings
+.claude/settings.local.json

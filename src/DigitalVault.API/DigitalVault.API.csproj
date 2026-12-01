@@ -1,0 +1,12 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\DigitalVault.BLL\DigitalVault.BLL.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+    <UserSecretsId>3d81f4a6-7e1e-410a-9528-f48d26683658</UserSecretsId>
+  </PropertyGroup>
+
+</Project>
