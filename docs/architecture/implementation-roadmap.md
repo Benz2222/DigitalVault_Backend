@@ -105,12 +105,12 @@ Kiến trúc: **Traditional 3-Layer** (API → BLL → DAL). Mỗi sprint theo c
 
 ## Sprint 4 — Beneficiary & Executor
 
-**Goal:** Owner khai báo người thụ hưởng, phân bổ tài sản, có Executor (nominate hoặc random) và kích hoạt vault.
+**Goal:** Owner phân bổ tài sản cho người thụ hưởng, có Executor (nominate hoặc random) và kích hoạt vault.
 
 **Tasks**
-- Entities: `Beneficiaries`, `AssetAllocations`, `ProfessionalProfiles`, `ExecutorAssignments`, `Notifications`.
-- Seeder/endpoint Admin tối thiểu để tạo tài khoản Executor/LegalVerifier + profile (đủ để test).
-- Beneficiary CRUD, invitation (token hash, email), accept invitation (gán role Beneficiary), allocations với rule tổng ≤ 100%.
+- Dùng entity có sẵn: `BeneficiaryAssignment`, `ExecutorAssignment`, `Notification`. Hồ sơ nghề nghiệp (B3) để tới Sprint 7; cách làm tạm ở `docs/database/database-review.md` §6.2.
+- Dữ liệu mẫu tài khoản Executor/LegalVerifier cho môi trường dev (chưa có hồ sơ nghề nghiệp).
+- Phân bổ bằng `{ email, percentage }` cho từng tài sản hoặc cả kho: email phải thuộc tài khoản Active, server gán thêm role Beneficiary, tổng ≤ 100%. Không có lời mời.
 - `ExecutorEligibilityRules` + `EligibleExecutorQuery` + `ExecutorSelectionService` (random CSPRNG, transaction).
 - Vault readiness, activate (random nếu chưa có Executor), nominate/revoke Executor, `/owner/executors/eligible`.
 - Executor: list/accept/decline assignment.
@@ -128,7 +128,8 @@ Kiến trúc: **Traditional 3-Layer** (API → BLL → DAL). Mỗi sprint theo c
 **Goal:** Luồng bàn giao end-to-end từ báo tử đến Beneficiary nhận tài sản.
 
 **Tasks**
-- Entities: `HandoverCases`, `HandoverDocuments`, `LegalReviews`, `CaseStatusHistory`, `BeneficiaryAccessGrants`.
+- Dùng entity có sẵn: `HandoverRequest`, `HandoverCase` (quyền truy cập của Beneficiary), `HandoverDocument`, `LegalVerification`, `DigitalSignature`, `BeneficiaryReceipt`.
+- Migration: lịch sử trạng thái hồ sơ (B5) làm đầu tiên; khóa ký của LegalVerifier (B15) trước LEG-3; cột file trong `MESSAGES` (B11) khi làm EXE-5.
 - BLL: `HandoverStateMachine` (`Workflow/`) + `CaseAccess`, `GrantAccess` (`Access/`). DAL: `IHandoverCaseRepository` (query scope theo executor/verifier/beneficiary).
 - Executor: mở case (ExecutorReport), accept/decline case, death certificate, documents, submit, complete.
 - `LegalVerifierAssignmentService` (random eligible, không xung đột lợi ích, giữ verifier giữa các vòng).
@@ -141,7 +142,7 @@ Kiến trúc: **Traditional 3-Layer** (API → BLL → DAL). Mỗi sprint theo c
 
 **Dependencies:** Sprint 4.
 **Suggested subagents:** `architect` (bắt buộc trước khi code), `database-designer`, `backend-dev` (có thể chia: Executor side / Legal side / Beneficiary side với file ownership riêng), `tester`, `code-reviewer`.
-**Acceptance criteria:** chỉ Executor được giao upload được giấy chứng tử (Owner, Executor khác, Verifier ⇒ bị chặn + audit Denied); submit thiếu giấy chứng tử ⇒ 409; Beneficiary không truy cập được gì trước Released và chỉ thấy asset trong grant của mình; mọi transition có history + audit; quyết định đồng thời ⇒ 1 thành công.
+**Acceptance criteria:** chỉ Executor được giao upload được giấy chứng tử (Owner, Executor khác, Verifier ⇒ bị chặn + audit Denied); submit thiếu giấy chứng tử ⇒ 409; Beneficiary không truy cập được gì trước In_Progress và chỉ thấy asset trong grant của mình; mọi transition có history + audit; quyết định đồng thời ⇒ 1 thành công.
 **Test requirements:** unit test toàn bộ bảng transition (hợp lệ & không hợp lệ); integration end-to-end happy path; nhánh request-info → resubmit; reject; Owner halt; Executor decline ⇒ random người mới; IDOR cho Executor/Verifier/Beneficiary khác; concurrency approve/reject song song.
 
 ---
@@ -169,6 +170,7 @@ Kiến trúc: **Traditional 3-Layer** (API → BLL → DAL). Mỗi sprint theo c
 **Goal:** Quản trị hệ thống đầy đủ.
 
 **Tasks**
+- Migration hồ sơ nghề nghiệp (B3), rồi bổ sung tiêu chí "profile đã xác minh" vào `ExecutorEligibilityRules` và `LegalVerifierEligibilityRules`.
 - User management (list/detail/create professional accounts/roles/lock/unlock/profile).
 - Case management (list/detail/reassign executor/reassign verifier/cancel có lý do, revoke grants nếu cần).
 - SystemSettings GET/PUT có validate; stats.

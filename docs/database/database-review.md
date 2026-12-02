@@ -118,7 +118,7 @@ Mức độ: **Cao** = phá vỡ luật nghiệp vụ/bảo mật · **Trung bì
 | --- | --- | --- | --- | --- |
 | B1 | Cao | **Chỉ Executor nộp giấy chứng tử**, phải audit | `HANDOVER_DOCUMENTS` không có `DocumentType`, `Status` | Thêm `DocumentType varchar(30)` (`DeathCertificate`, `SupportingEvidence`, `AdditionalInformation`, `CompletionReport`) + CHECK; `Status` (`Active`, `Superseded`). `UploadedBy` đã có |
 | B2 | Cao | **Random Executor phải lưu để audit**, phân biệt Owner chỉ định hay hệ thống chọn | `EXECUTOR_ASSIGNMENTS` chỉ có `Status`, `AssignedAt` | Thêm `AssignmentMethod` (`OwnerNominated`/`SystemRandom`/`AdminReassigned`), `CandidatePoolSize`, `RespondedAt`, `EndedAt`, `EndReason` |
-| B3 | TB | **Executor đủ điều kiện** (đã xác minh, còn nhận việc, giới hạn số hồ sơ) | Không có hồ sơ nghề nghiệp | Thêm `PROFESSIONAL_PROFILES(UserId PK, ProfessionType, MaxActiveCases, IsAcceptingCases, VerifiedAt, VerifiedBy)` hoặc tối thiểu thêm cột vào `USERS` |
+| B3 | TB | **Executor đủ điều kiện** (đã xác minh, còn nhận việc, giới hạn số hồ sơ) | Không có hồ sơ nghề nghiệp | Thêm `PROFESSIONAL_PROFILES(UserId PK, ProfessionType, MaxActiveCases, IsAcceptingCases, VerifiedAt, VerifiedBy)` hoặc tối thiểu thêm cột vào `USERS`. **Để tới phần Admin — xem §6.2** |
 | B4 | TB | Executor **từ chối hồ sơ kèm lý do**; Owner **dừng hồ sơ** khi còn sống | `HANDOVER_REQUESTS` không có lý do/thời điểm từ chối/hủy | Thêm `DeclineReason`, `DeclinedAt`, `CancelReason`, `CancelledAt`, `CaseNumber` (mã hiển thị) |
 | B5 | TB | **Lịch sử trạng thái** hồ sơ (ai chuyển, lúc nào, vì sao) | Chỉ có `AUDIT_LOGS` chung, thiếu cột chi tiết | Thêm `HANDOVER_STATUS_HISTORY(RequestId, FromStatus, ToStatus, ActorUserId, Reason, OccurredAt)` — hoặc mở rộng `AUDIT_LOGS` (B6) |
 | B6 | TB | Audit đầy đủ | `AUDIT_LOGS` thiếu `Details`, `UserAgent`, `CorrelationId`; không chặn sửa/xóa | Thêm 3 cột; cấp quyền DB chỉ `INSERT/SELECT` cho user ứng dụng (hoặc trigger chặn UPDATE/DELETE) |
@@ -126,10 +126,10 @@ Mức độ: **Cao** = phá vỡ luật nghiệp vụ/bảo mật · **Trung bì
 | B8 | TB | Thông báo cho nhiều loại sự kiện (phân công, mời, cảnh báo còn sống) | `NOTIFICATIONS.HandoverId` chỉ trỏ được `HANDOVER_CASES` | Thay bằng `RelatedEntityType varchar(50)` + `RelatedEntityId int` (không FK) |
 | B9 | Thấp | Cấu hình SLA/giới hạn do Admin chỉnh (R5, R10) | Không có bảng cấu hình | Thêm `SYSTEM_SETTINGS(Key PK, Value, UpdatedAt, UpdatedBy)` |
 | B10 | Thấp | Chữ ký số: `DIGITAL_SIGNATURES` chỉ gắn `LEGAL_VERIFICATIONS` | Không ký được tài liệu Owner hay biên bản hoàn tất | Chấp nhận nếu chỉ LegalVerifier ký; nếu cần ký tài liệu khác thì đổi thành tham chiếu đa hình |
-| B11 | TB | EXE-5 (đã đưa vào scope, G3): kênh trao đổi Executor ↔ LegalVerifier theo hồ sơ | `CONVERSATIONS` không có thành viên; `MESSAGES` không có file đính kèm | Quyền đọc suy ra từ hồ sơ (`CONVERSATIONS.RequestId` → Executor + verifier được giao); thêm `MESSAGE_ATTACHMENTS` (hoặc `MESSAGES.HandoverDocumentId` NULL). `CONVERSATION_PARTICIPANTS` chỉ cần khi có chat ngoài hồ sơ |
+| B11 | TB | EXE-5 (đã đưa vào scope, G3): kênh trao đổi Executor ↔ LegalVerifier theo hồ sơ | `CONVERSATIONS` không có thành viên; `MESSAGES` không có file đính kèm | Quyền đọc suy ra từ hồ sơ (`CONVERSATIONS.RequestId` → Executor + verifier được giao); thêm cột `MESSAGES.HandoverDocumentId` NULL, không thêm bảng (§6.2). `CONVERSATION_PARTICIPANTS` chỉ cần khi có chat ngoài hồ sơ |
 | B13 | TB | OWN-4: di chúc, giấy tờ sở hữu là loại tài liệu riêng | `ASSET_DOCUMENTS` không phân loại | Thêm `DocumentType varchar(30)` (`Will`, `OwnershipProof`, `Other`) + CHECK |
 | B14 | Cao | EXE-2: Executor xem **hướng dẫn bàn giao** của Owner | Không có cột/bảng | Thêm `HandoverInstructionsEncrypted varbinary(max) NULL` vào `DIGITAL_VAULTS` và `DIGITAL_ASSETS` (mã hóa như dữ liệu tài sản); chỉ Executor được giao đọc khi hồ sơ đã mở |
-| B15 | TB | LEG-2/LEG-3: ký xác nhận điện tử khi Approve, kiểm tra được | `DIGITAL_SIGNATURES` có `SignatureData`, `CertificateInfo` nhưng không có khóa công khai/thuật toán/hash nội dung đã ký | Thêm `Algorithm`, `SignedContentHash char(64)`; bảng `SIGNING_KEYS(UserId, PublicKey, Algorithm, Status, CreatedAt)` cho khóa của LegalVerifier |
+| B15 | TB | LEG-2/LEG-3: ký xác nhận điện tử khi Approve, kiểm tra được | `DIGITAL_SIGNATURES` có `SignatureData`, `CertificateInfo` nhưng không có khóa công khai/thuật toán/hash nội dung đã ký | Thêm `Algorithm`, `SignedContentHash char(64)`; bảng `SIGNING_KEYS(UserId, PublicKey, PrivateKeyEncrypted, Algorithm, Status, CreatedAt)` cho khóa của LegalVerifier. Hệ thống ký thay verifier nên phải lưu cả khóa riêng, mã hóa bằng khóa hệ thống (KEK) |
 | B16 | TB | BEN-2: KYC trước khi Beneficiary xem tài sản | Không có | Thêm `KYC_VERIFICATIONS(UserId, Provider, Status, ReferenceId, VerifiedAt)` (provider giả lập) |
 | B17 | TB | ADM-2: cảnh báo truy cập bất thường | Không có | Thêm `SECURITY_ALERTS(Id, RuleCode, Severity, UserId NULL, VaultId NULL, Details, Status, CreatedAt, ResolvedBy, ResolvedAt)` |
 | B18 | Thấp | ADM-4: quản lý tích hợp bên thứ ba | Không có | Thêm `INTEGRATION_SETTINGS(Code PK, Provider, IsEnabled, LastCheckedAt, LastCheckStatus)`; secret không lưu DB |
@@ -184,10 +184,26 @@ Các mục dưới đây quyết định **hình dạng entity** mà mọi servi
 | | S1 hash refresh token, S2 bỏ CCCD, S3 mã hóa TOTP secret, S4 cột dữ liệu mã hóa của tài sản | Phải đổi kiểu cột + viết lại luồng auth/asset + mã hóa lại dữ liệu đã lưu thô |
 | | B1/B13 `DocumentType`, B14 hướng dẫn bàn giao, B2 thông tin phân công Executor (method, pool size) | Luật "chỉ Executor nộp giấy chứng tử" và audit random Executor không kiểm chứng được bằng dữ liệu |
 | | D5 quan hệ 1–1 (Authentication, 2FA, ProofOfLife) | Code phải xử lý trường hợp "nhiều bản ghi" vô nghĩa |
-| **Làm theo sprint dùng tới** | S7 OTP, S8 Google login (Sprint 2); B3 hồ sơ Executor, B8 thông báo tổng quát (Sprint 4); B5 lịch sử trạng thái, B11 file trong kênh trao đổi, B15 khóa ký, B16 KYC (Sprint 5); B6 audit mở rộng, B17 cảnh báo (Sprint 6); B9 settings, B18 tích hợp (Sprint 7); P1 index composite (khi có query) | Không ảnh hưởng nền tảng |
+| **Làm theo sprint dùng tới** | S7 OTP, S8 Google login (Sprint 2); B8 thông báo tổng quát (Sprint 4); B5 lịch sử trạng thái, B11 file trong kênh trao đổi, B15 khóa ký, B16 KYC (Sprint 5); B6 audit mở rộng, B17 cảnh báo (Sprint 6); B3 hồ sơ Executor, B9 settings, B18 tích hợp (Sprint 7); P1 index composite (khi có query) | Không ảnh hưởng nền tảng |
 | **Bỏ / không áp dụng** | B7 (Q3), P2 RCSI và P6 `sysdatetime` (đặc thù SQL Server — xử lý khi chuyển PostgreSQL), S10 (Q2) | — |
 
 Ghi chú tương thích PostgreSQL: concurrency token dùng thuộc tính `[Timestamp]`/`IsRowVersion()` ở SQL Server và `xmin` ở PostgreSQL. Cấu hình nên đặt trong `Configurations/` để đổi một chỗ khi chuyển provider.
+
+### 6.2 Thứ tự migration cho phần Executor/LegalVerifier (chốt 02/12/2026)
+
+| Mục | Khi nào | Ghi chú |
+| --- | --- | --- |
+| B5 lịch sử trạng thái hồ sơ | **Làm đầu tiên** | BR-18 và timeline (EXE-4) cần; cũng là chỗ lưu lý do từ chối |
+| B15 khóa ký của LegalVerifier | **Trước LEG-3** | Gồm khóa riêng đã mã hóa; không bao giờ trả khóa riêng ra API hoặc log |
+| B11 file trong kênh trao đổi | Khi làm EXE-5 | Chỉ thêm cột `MESSAGES.HandoverDocumentId` NULL |
+| B3 hồ sơ nghề nghiệp | Cùng phần Admin | Admin mới là người tạo và xác minh hồ sơ |
+
+**Trong lúc chưa có B3:**
+
+- Coi mọi Executor/LegalVerifier có tài khoản Active, không bị khóa là đã xác minh; giới hạn 10 phân công/người (R10) lấy từ cấu hình.
+- Vẫn kiểm tra đủ các điều kiện còn lại (không phải Owner/Beneficiary của kho, chưa từng từ chối hoặc bị thu hồi với kho đó…).
+- Gom kiểm tra vào `ExecutorEligibilityRules` và `LegalVerifierEligibilityRules` để sau này chỉ sửa một chỗ.
+- BR-12 tạm thiếu tiêu chí "profile đã xác minh"; API danh sách Executor chưa trả `organization`.
 
 ## 7. Scaffold (đã dùng một lần) và hướng hiện tại
 
