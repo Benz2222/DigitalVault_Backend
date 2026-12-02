@@ -16,6 +16,9 @@ public partial class User : IHasCreatedAt, IHasUpdatedAt
 
     public UserStatus Status { get; set; }
 
+    /// <summary>Rotated whenever existing access tokens must stop working (password/role change, lock). Embedded in the JWT as <c>sstamp</c>.</summary>
+    public Guid SecurityStamp { get; set; } = Guid.NewGuid();
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

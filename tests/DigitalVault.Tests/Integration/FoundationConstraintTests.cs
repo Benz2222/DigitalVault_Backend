@@ -209,7 +209,9 @@ public sealed class FoundationConstraintTests : IClassFixture<PostgresFixture>
     {
         var user = await _g.UserAsync();
         await InsertOkAsync(GraphBuilder.NewTwoFactor(user.UserId, TwoFactorMethod.Totp));
-        await InsertOkAsync(GraphBuilder.NewTwoFactor(user.UserId, TwoFactorMethod.Email));
+        var pendingEmail = GraphBuilder.NewTwoFactor(user.UserId, TwoFactorMethod.Email);
+        pendingEmail.IsEnabled = false; // only one method can be enabled at a time
+        await InsertOkAsync(pendingEmail);
     }
 
     // ---- Executor candidate pool ----

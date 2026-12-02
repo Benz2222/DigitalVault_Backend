@@ -60,3 +60,10 @@ public sealed class DataStoreException : AppException
     public DataStoreException(Exception? innerException = null)
         : base("A data store error occurred.", "DATA_STORE_ERROR", innerException) { }
 }
+
+/// <summary>A dependency or feature is not available (for example Google sign-in is not configured); the API answers 503.</summary>
+public sealed class ServiceUnavailableException : AppException
+{
+    public ServiceUnavailableException(string message, string code, Exception? innerException = null)
+        : base(message, code, innerException) { }
+}
