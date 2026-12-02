@@ -48,7 +48,7 @@ Mỗi module dưới đây ghi "Phụ thuộc" là các **service BLL** và **re
 
 ### Ký hiệu quyền
 
-`Public` · `Auth` (mọi user đăng nhập) · `Owner(own)` = role Owner **và** sở hữu resource · `Executor(assigned)` = role Executor **và** assignment hiệu lực với vault/case · `LegalVerifier(assigned)` = được phân công case · `Beneficiary(grant)` = có `BeneficiaryAccessGrant` của chính mình · `Admin`.
+`Public` · `Auth` (mọi user đăng nhập) · `Owner(own)` = role Owner **và** sở hữu resource · `Executor(assigned)` = role Executor **và** assignment hiệu lực với vault/case · `LegalVerifier(assigned)` = được phân công case · `Beneficiary(grant)` = có dòng `HANDOVER_CASES` của chính mình (`In_Progress`/`Received`) · `Admin`.
 
 ---
 
@@ -123,7 +123,7 @@ Mỗi module dưới đây ghi "Phụ thuộc" là các **service BLL** và **re
 | GET | `/owner/vaults/{vaultId}/access-log` | Owner(own) | **OWN-5** ai đã xem/tải gì trong kho (Executor, LegalVerifier, Beneficiary, Admin), phân trang, lọc thời gian |
 | PUT | `/vaults/{vaultId}/handover-instructions` | Owner(own) | **EXE-2** hướng dẫn bàn giao cho cả kho (mã hóa) |
 | PUT | `/vaults/{vaultId}/assets/{assetId}/handover-instructions` | Owner(own) | **EXE-2** hướng dẫn cho từng tài sản |
-| POST | `/vaults/{vaultId}/beneficiary-allocations` | Owner(own) | **OWN-2** chỉ định người thụ hưởng cho cả kho (nhóm tài sản): tạo phân bổ cho mọi tài sản Active |
+| POST | `/vaults/{vaultId}/beneficiary-allocations` | Owner(own) | **OWN-2** chỉ định người thụ hưởng cho cả kho (nhóm tài sản): `{ email, percentage }` → tạo phân bổ cho mọi tài sản Active |
 
 **Rules:** `halt` là cơ chế chống khai tử sai/gian lận; sau `Approved` chỉ Admin xử lý. Owner **không** có endpoint upload giấy chứng tử.
 
@@ -141,14 +141,14 @@ Mỗi module dưới đây ghi "Phụ thuộc" là các **service BLL** và **re
 | GET | `/vaults/{vaultId}` | Owner(own) | Chi tiết + tóm tắt readiness |
 | PUT | `/vaults/{vaultId}` | Owner(own) | `{ name, description, version }` |
 | DELETE | `/vaults/{vaultId}` | Owner(own) | Soft delete — chỉ khi Draft/Active và không có case mở |
-| GET | `/vaults/{vaultId}/readiness` | Owner(own) | Checklist: có asset, mỗi asset phân bổ đủ 100%, beneficiary đã liên kết/được mời, có executor |
+| GET | `/vaults/{vaultId}/readiness` | Owner(own) | Checklist: có asset, mỗi asset phân bổ đủ 100%, beneficiary có tài khoản Active, có executor |
 | POST | `/vaults/{vaultId}/activate` | Owner(own) | Draft → Active; **nếu chưa có Executor ⇒ random** |
 | GET | `/vaults/{vaultId}/executor` | Owner(own) | Assignment hiện tại + lịch sử |
-| PUT | `/vaults/{vaultId}/executor` | Owner(own) | `{ executorUserId }` — nominate (Method OwnerNominated, Status PendingAcceptance) |
+| PUT | `/vaults/{vaultId}/executor` | Owner(own) | `{ executorUserId }` — nominate (Method OwnerNominated, Status Pending) |
 | DELETE | `/vaults/{vaultId}/executor` | Owner(own) | Thu hồi; nếu vault Active ⇒ random người thay thế |
 
 **Business rules**
-- Activate yêu cầu: ≥1 asset Active, **mỗi asset Active có tổng phân bổ = 100%**, mọi beneficiary được phân bổ ở trạng thái Invited/Linked.
+- Activate yêu cầu: ≥1 asset Active, **mỗi asset Active có tổng phân bổ = 100%**, mọi beneficiary được phân bổ có tài khoản Active.
 - Executor nominate phải **eligible** (xem `handover-workflow.md` §4). Executor từ chối ⇒ Owner được thông báo; nếu sau `Executor.AcceptSlaDays` Owner không chọn người khác ⇒ random.
 - Vault `UnderHandover`/`Released`/`Closed` ⇒ chặn mọi sửa đổi (409).
 
@@ -178,28 +178,24 @@ Mỗi module dưới đây ghi "Phụ thuộc" là các **service BLL** và **re
 
 ## 7. Beneficiaries
 
-**Trách nhiệm:** Owner khai báo người thụ hưởng và phân bổ; người thụ hưởng liên kết tài khoản và (sau khi được cấp quyền) xem tài sản.
-**Phụ thuộc:** Beneficiaries, AssetAllocations, BeneficiaryAccessGrants, OtpChallenges, Notifications, IEncryptionService, IFileStorage.
+**Trách nhiệm:** Owner chọn người thụ hưởng (đã có tài khoản — Q3) và phân bổ; người thụ hưởng xem tài sản sau khi được cấp quyền.
+**Phụ thuộc:** Users, BeneficiaryAssignments, HandoverCases, BeneficiaryReceipts, OtpChallenges, Notifications, IEncryptionService, IFileStorage.
 
 ### 7.1 Owner side — `/api/v1/vaults/{vaultId}/beneficiaries`, `/allocations`
 
 | Method | Path | Quyền | Mô tả |
 | --- | --- | --- | --- |
-| GET | `/vaults/{vaultId}/beneficiaries` | Owner(own) | List |
-| POST | `/vaults/{vaultId}/beneficiaries` | Owner(own) | `{ fullName, email, relationship, phone }` → gửi email mời |
-| PUT | `/vaults/{vaultId}/beneficiaries/{beneficiaryId}` | Owner(own) | Sửa thông tin (đổi email ⇒ mời lại) |
-| DELETE | `/vaults/{vaultId}/beneficiaries/{beneficiaryId}` | Owner(own) | Soft delete + revoke allocations |
-| POST | `/vaults/{vaultId}/beneficiaries/{beneficiaryId}/resend-invitation` | Owner(own) | Gửi lại lời mời |
+| GET | `/vaults/{vaultId}/beneficiaries` | Owner(own) | Những người đang có phân bổ Active trong kho (suy ra từ `BENEFICIARY_ASSIGNMENTS`) |
+| DELETE | `/vaults/{vaultId}/beneficiaries/{beneficiaryId}` | Owner(own) | Gỡ khỏi kho: mọi phân bổ của người đó trong kho → Revoked |
 | GET | `/vaults/{vaultId}/allocations` | Owner(own) | Ma trận asset × beneficiary + tổng % |
-| POST | `/vaults/{vaultId}/assets/{assetId}/allocations` | Owner(own) | `{ beneficiaryId, percentage, note }` |
-| PUT | `/vaults/{vaultId}/allocations/{allocationId}` | Owner(own) | `{ percentage, note, version }` |
+| POST | `/vaults/{vaultId}/assets/{assetId}/allocations` | Owner(own) | `{ email, percentage }` — email phải thuộc tài khoản Active; server gán thêm role Beneficiary trong cùng transaction |
+| PUT | `/vaults/{vaultId}/allocations/{allocationId}` | Owner(own) | `{ percentage, version }` |
 | DELETE | `/vaults/{vaultId}/allocations/{allocationId}` | Owner(own) | Status Revoked |
 
 ### 7.2 Beneficiary side — `/api/v1/beneficiary`
 
 | Method | Path | Quyền | Mô tả |
 | --- | --- | --- | --- |
-| POST | `/beneficiary/invitations/accept` | Auth | `{ token }` — email đăng nhập phải khớp email lời mời ⇒ Linked + gán role Beneficiary |
 | GET | `/beneficiary/designations` | Beneficiary | Các vault mình được chỉ định (tên Owner, trạng thái chung) — **không** có tài sản |
 | POST | `/beneficiary/step-up/request` | Beneficiary | Gửi OTP step-up |
 | POST | `/beneficiary/step-up/verify` | Beneficiary | `{ challengeId, code }` → `{ validUntil }` |
@@ -207,13 +203,14 @@ Mỗi module dưới đây ghi "Phụ thuộc" là các **service BLL** và **re
 | GET | `/beneficiary/inheritances/{grantId}` | Beneficiary(grant) + step-up | Chi tiết asset + secret giải mã (audit `Beneficiary.AssetViewed`) |
 | GET | `/beneficiary/inheritances/{grantId}/documents` | Beneficiary(grant) + step-up | Tài liệu của asset được cấp |
 | GET | `/beneficiary/inheritances/{grantId}/documents/{documentId}/content` | Beneficiary(grant) + step-up | Download |
-| POST | `/beneficiary/inheritances/{grantId}/receipt` | Beneficiary(grant) | `{ note }` → Granted → Received |
+| POST | `/beneficiary/inheritances/{grantId}/receipt` | Beneficiary(grant) | `{ note }` → In_Progress → Received |
 
 **Business rules**
-- Không được tự thụ hưởng (Beneficiary.Email ≠ email Owner; LinkedUserId ≠ OwnerId).
+- Không được tự thụ hưởng (BeneficiaryId ≠ OwnerId).
 - Tổng % Active mỗi asset ≤ 100 (hai chữ số thập phân); beneficiary và asset cùng vault.
-- **Không có grant ⇒ không có dữ liệu tài sản**, bất kể có allocation hay không. Grant chỉ tồn tại khi case đã `Approved → Released`.
-- Mọi query bên Beneficiary lọc theo `grant.UserId = actor` và `grant.Status IN (Granted, Received)`.
+- **Không có grant ⇒ không có dữ liệu tài sản**, bất kể có allocation hay không. Grant = dòng `HANDOVER_CASES` ở `In_Progress`/`Received`, chỉ có sau khi hồ sơ `Approved → In_Progress`; `{grantId}` trong route là `HandoverId`. Thu hồi quyền = `Cancelled`.
+- Mọi query bên Beneficiary lọc theo `BENEFICIARY_ASSIGNMENTS.BeneficiaryId = actor` và `HANDOVER_CASES.Status IN (In_Progress, Received)`.
+- **Đã chốt (02/12/2026):** không có bước thêm người thụ hưởng riêng và không có bảng người thụ hưởng theo kho. Owner chọn người bằng email ngay khi phân bổ; `{beneficiaryId}` trong route là `UserId`.
 
 ---
 
@@ -225,19 +222,19 @@ Mỗi module dưới đây ghi "Phụ thuộc" là các **service BLL** và **re
 | Method | Path | Quyền | Mô tả |
 | --- | --- | --- | --- |
 | GET | `/executor/assignments` | Executor | Assignment của mình (vault name, owner name, status) |
-| POST | `/executor/assignments/{assignmentId}/accept` | Executor(assigned) | PendingAcceptance → Active |
+| POST | `/executor/assignments/{assignmentId}/accept` | Executor(assigned) | Pending → Active |
 | POST | `/executor/assignments/{assignmentId}/decline` | Executor(assigned) | `{ reason }` → Declined; notify Owner |
-| POST | `/executor/assignments/{assignmentId}/handover-cases` | Executor(assigned, Active) | Báo tử ⇒ mở case (`TriggerSource=ExecutorReport`, Status CollectingEvidence) |
+| POST | `/executor/assignments/{assignmentId}/handover-cases` | Executor(assigned, Active) | Báo tử ⇒ mở case (`RequestType=ExecutorReport`, Status Draft) |
 | GET | `/executor/cases` | Executor | Case của mình (lọc status) |
 | GET | `/executor/cases/{caseId}` | Executor(assigned) | Chi tiết: vault, owner, danh sách asset & beneficiary (không secret), timeline |
-| POST | `/executor/cases/{caseId}/accept` | Executor(assigned) | Case do hệ thống mở: PendingExecutorAcceptance → CollectingEvidence |
+| POST | `/executor/cases/{caseId}/accept` | Executor(assigned) | Case do hệ thống mở: Pending_Executor → Draft |
 | POST | `/executor/cases/{caseId}/decline` | Executor(assigned) | `{ reason }` ⇒ assignment Declined, hệ thống random người thay thế |
 | POST | `/executor/cases/{caseId}/death-certificate` | Executor(assigned) | multipart `file` → DocumentType DeathCertificate (bản cũ ⇒ Superseded) |
 | POST | `/executor/cases/{caseId}/documents` | Executor(assigned) | multipart `file`, `documentType` (SupportingEvidence/AdditionalInformation) |
 | GET | `/executor/cases/{caseId}/documents` | Executor(assigned) | Metadata |
 | GET | `/executor/cases/{caseId}/documents/{documentId}/content` | Executor(assigned) | Download |
-| POST | `/executor/cases/{caseId}/submit` | Executor(assigned) | `{ note }` ⇒ PendingLegalReview; hệ thống phân công LegalVerifier |
-| POST | `/executor/cases/{caseId}/complete` | Executor(assigned) | `{ note }` + tùy chọn file CompletionReport; Released → Completed |
+| POST | `/executor/cases/{caseId}/submit` | Executor(assigned) | `{ note }` ⇒ Pending_Legal; hệ thống phân công LegalVerifier |
+| POST | `/executor/cases/{caseId}/complete` | Executor(assigned) | `{ note }` + tùy chọn file CompletionReport; In_Progress → Completed |
 
 **Rules:** chi tiết điều kiện từng bước ở `handover-workflow.md`. Executor **không** xem secret/tài liệu asset của Owner. Executor không chọn LegalVerifier.
 
@@ -272,7 +269,7 @@ Các hành động thay đổi trạng thái nằm ở module của từng actor
 ## 10. LegalVerifier — `/api/v1/legal`
 
 **Trách nhiệm:** thẩm định hồ sơ được phân công.
-**Phụ thuộc:** HandoverCases, HandoverDocuments, LegalReviews, HandoverStateMachine, BeneficiaryAccessGrantService, Notifications, AuditLog.
+**Phụ thuộc:** HandoverCases (gồm cấp quyền), HandoverDocuments, LegalReviews, HandoverStateMachine, Notifications, AuditLog.
 
 | Method | Path | Quyền | Mô tả |
 | --- | --- | --- | --- |
@@ -280,13 +277,13 @@ Các hành động thay đổi trạng thái nằm ở module của từng actor
 | GET | `/legal/cases/{caseId}` | LegalVerifier(assigned) | Vault, owner, executor, danh sách asset/allocation (không secret), các vòng review |
 | GET | `/legal/cases/{caseId}/documents` | LegalVerifier(assigned) | Metadata bằng chứng |
 | GET | `/legal/cases/{caseId}/documents/{documentId}/content` | LegalVerifier(assigned) | Download |
-| POST | `/legal/cases/{caseId}/approve` | LegalVerifier(assigned) | `{ comment }` ⇒ **ký xác nhận điện tử (LEG-3)** bằng khóa của verifier, lưu `DIGITAL_SIGNATURES` ⇒ Approved → (tự động) Released, tạo grants |
+| POST | `/legal/cases/{caseId}/approve` | LegalVerifier(assigned) | `{ comment }` ⇒ **ký xác nhận điện tử (LEG-3)** bằng khóa của verifier, lưu `DIGITAL_SIGNATURES` ⇒ Approved → (tự động) In_Progress, tạo grants |
 | POST | `/legal/cases/{caseId}/documents/{documentId}/verify-signature` | LegalVerifier(assigned) | **LEG-2** xác thực chữ ký số của tài liệu qua `ISignatureService` (mock) → `{ valid, signer, algorithm }` |
 | GET | `/legal/history` | LegalVerifier | **LEG-4** các hồ sơ đã quyết định, trạng thái pháp lý |
 | POST | `/legal/cases/{caseId}/reject` | LegalVerifier(assigned) | `{ comment }` bắt buộc ⇒ Rejected |
-| POST | `/legal/cases/{caseId}/request-info` | LegalVerifier(assigned) | `{ comment }` bắt buộc ⇒ AdditionalInfoRequested |
+| POST | `/legal/cases/{caseId}/request-info` | LegalVerifier(assigned) | `{ comment }` bắt buộc ⇒ Additional_Info |
 
-**Rules:** chỉ quyết định khi case `PendingLegalReview` và verifier là người được giao của vòng hiện tại; approve yêu cầu có DeathCertificate Active. Verifier không được là Owner/Beneficiary/Executor của vault.
+**Rules:** chỉ quyết định khi case `Pending_Legal` và verifier là người được giao của vòng hiện tại; approve yêu cầu có DeathCertificate Active. Verifier không được là Owner/Beneficiary/Executor của vault.
 
 ---
 
@@ -354,4 +351,4 @@ Nội dung thông báo không chứa dữ liệu nhạy cảm (không tên tài 
 
 ### Danh mục audit action tối thiểu
 
-`Auth.Registered`, `Auth.LoginSucceeded`, `Auth.LoginFailed`, `Auth.LockedOut`, `Auth.RefreshTokenReuseDetected`, `Auth.PasswordChanged`, `Auth.TwoFactorChanged`, `Vault.Created/Updated/Deleted/Activated`, `Asset.Created/Updated/Deleted/SecretViewed`, `AssetDocument.Uploaded/Removed/Downloaded`, `Beneficiary.Added/Removed/Linked`, `Allocation.Changed`, `Executor.Nominated/RandomAssigned/Accepted/Declined/Revoked/Reassigned`, `ProofOfLife.Confirmed/Warning/Triggered`, `Handover.Opened/Accepted/Halted/Cancelled`, `Handover.DeathCertificateUploaded`, `Handover.DocumentUploaded`, `Handover.Submitted`, `Legal.VerifierAssigned/Approved/Rejected/InfoRequested`, `Handover.Released/Completed`, `Beneficiary.AssetViewed/DocumentDownloaded/ReceiptConfirmed`, `Admin.UserCreated/RolesChanged/UserLocked/SettingChanged/CaseReassigned/CaseCancelled`.
+`Auth.Registered`, `Auth.LoginSucceeded`, `Auth.LoginFailed`, `Auth.LockedOut`, `Auth.RefreshTokenReuseDetected`, `Auth.PasswordChanged`, `Auth.TwoFactorChanged`, `Vault.Created/Updated/Deleted/Activated`, `Asset.Created/Updated/Deleted/SecretViewed`, `AssetDocument.Uploaded/Removed/Downloaded`, `Beneficiary.Added/Removed`, `Allocation.Changed`, `Executor.Nominated/RandomAssigned/Accepted/Declined/Revoked/Reassigned`, `ProofOfLife.Confirmed/Warning/Triggered`, `Handover.Opened/Accepted/Halted/Cancelled`, `Handover.DeathCertificateUploaded`, `Handover.DocumentUploaded`, `Handover.Submitted`, `Legal.VerifierAssigned/Approved/Rejected/InfoRequested`, `Handover.Released/Completed`, `Beneficiary.AssetViewed/DocumentDownloaded/ReceiptConfirmed`, `Admin.UserCreated/RolesChanged/UserLocked/SettingChanged/CaseReassigned/CaseCancelled`.
