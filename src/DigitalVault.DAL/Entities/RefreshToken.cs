@@ -25,6 +25,15 @@ public partial class RefreshToken : IHasCreatedAt, IHasConcurrencyStamp
 
     public int? ReplacedByTokenId { get; set; }
 
+    /// <summary>Client IP when the token was issued (informational, shown in the session list).</summary>
+    public string? CreatedByIp { get; set; }
+
+    /// <summary>Client User-Agent when the token was issued (truncated to 256 characters).</summary>
+    public string? UserAgent { get; set; }
+
+    /// <summary>The user's SecurityStamp when the token was issued; refresh refuses a token whose stamp is no longer current. Null (rows from before this column) is refused.</summary>
+    public Guid? SecurityStamp { get; set; }
+
     public Guid ConcurrencyStamp { get; set; }
 
     public virtual User User { get; set; } = null!;

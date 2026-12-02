@@ -1,0 +1,173 @@
+using System.Net.Mime;
+using System.Threading.RateLimiting;
+using DigitalVault.API.Authentication;
+using DigitalVault.API.BackgroundJobs;
+using DigitalVault.API.Authorization;
+using DigitalVault.API.Configuration;
+using DigitalVault.API.ExceptionHandling;
+using DigitalVault.API.Filters;
+using DigitalVault.BLL.Common;
+using DigitalVault.BLL.Configuration;
+using FluentValidation;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Options;
+using Microsoft.OpenApi;
+using ValidationException = DigitalVault.BLL.Exceptions.ValidationException;
+
+namespace DigitalVault.API.Extensions;
+
+public static class ServiceCollectionExtensions
+{
+    /// <summary>
+    /// Validated options for the auth module. Everything is read through the options pattern so the host's FINAL
+    /// configuration (including test overrides) is used, and a bad configuration stops the host at startup.
+    /// </summary>
+    public static IServiceCollection AddAuthOptions(this IServiceCollection services)
+    {
+        services.AddOptions<JwtOptions>().BindConfiguration(JwtOptions.SectionName).ValidateOnStart();
+        services.AddOptions<OtpOptions>().BindConfiguration(OtpOptions.SectionName).ValidateOnStart();
+        services.AddOptions<SmtpOptions>().BindConfiguration(SmtpOptions.SectionName).ValidateOnStart();
+        services.AddOptions<EmailOptions>().BindConfiguration(EmailOptions.SectionName);
+        services.AddOptions<EncryptionOptions>().BindConfiguration(EncryptionOptions.SectionName).ValidateOnStart();
+        services.AddOptions<GoogleOptions>().BindConfiguration(GoogleOptions.SectionName);
+        services.AddOptions<CorsSettings>().BindConfiguration(CorsSettings.SectionName).ValidateOnStart();
+        services.AddOptions<RateLimitSettings>().BindConfiguration(RateLimitSettings.SectionName).ValidateOnStart();
+        services.AddOptions<ReverseProxySettings>().BindConfiguration(ReverseProxySettings.SectionName).ValidateOnStart();
+
+        services.AddSingleton<IValidateOptions<ReverseProxySettings>, ReverseProxySettingsValidator>();
+        services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>();
+        services.AddSingleton<IValidateOptions<OtpOptions>, OtpOptionsValidator>();
+        services.AddSingleton<IValidateOptions<SmtpOptions>>(sp =>
+            new SmtpOptionsValidator(required: !sp.GetRequiredService<IHostEnvironment>().IsDevelopment()));
+        services.AddSingleton<IValidateOptions<EncryptionOptions>, EncryptionOptionsValidator>();
+        services.AddSingleton<IValidateOptions<CorsSettings>, CorsSettingsValidator>();
+        services.AddSingleton<IValidateOptions<RateLimitSettings>, RateLimitSettingsValidator>();
+
+        services.AddSingleton<DevelopmentDefaults>();
+        services.AddSingleton<IPostConfigureOptions<JwtOptions>>(sp => sp.GetRequiredService<DevelopmentDefaults>());
+        services.AddSingleton<IPostConfigureOptions<OtpOptions>>(sp => sp.GetRequiredService<DevelopmentDefaults>());
+        services.AddSingleton<IPostConfigureOptions<EmailOptions>>(sp => sp.GetRequiredService<DevelopmentDefaults>());
+        services.AddSingleton<IPostConfigureOptions<EncryptionOptions>>(sp => sp.GetRequiredService<DevelopmentDefaults>());
+        return services;
+    }
+
+    public static IServiceCollection AddApiAuthentication(this IServiceCollection services)
+    {
+        services.AddHttpContextAccessor();
+        services.AddScoped<ICurrentUser, CurrentUser>();
+
+        services.AddSingleton<IConfigureOptions<JwtBearerOptions>, ConfigureJwtBearer>();
+        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        services.AddAuthorization(Policies.Register);
+        return services;
+    }
+
+    public static IServiceCollection AddApiControllers(this IServiceCollection services)
+    {
+        services.AddControllers(o => o.Filters.Add<ValidationFilter>())
+            .ConfigureApiBehaviorOptions(o =>
+                // Malformed/missing body: same 400 shape as every other validation error.
+                o.InvalidModelStateResponseFactory = context => throw new ValidationException(
+                    "One or more validation errors occurred.",
+                    context.ModelState
+                        .Where(e => e.Value?.Errors.Count > 0)
+                        .GroupBy(e => string.IsNullOrEmpty(e.Key) ? "request" : e.Key)
+                        .ToDictionary(
+                            g => g.Key,
+                            g => g.SelectMany(e => e.Value!.Errors).Select(_ => "The value is invalid.").ToArray())));
+        services.AddValidatorsFromAssemblyContaining<Program>();
+        services.AddProblemDetails();
+        return services;
+    }
+
+    public static IServiceCollection AddApiCors(this IServiceCollection services)
+    {
+        services.AddCors();
+        services.AddOptions<CorsOptions>().Configure<IOptions<CorsSettings>>((cors, settings) =>
+            cors.AddDefaultPolicy(policy => policy
+                .WithOrigins(settings.Value.AllowedOrigins)
+                .WithHeaders("Authorization", "Content-Type")
+                .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE")));
+        return services;
+    }
+
+    public static IServiceCollection AddApiRateLimiting(this IServiceCollection services)
+    {
+        services.AddRateLimiter(_ => { });
+        services.AddOptions<RateLimiterOptions>().Configure<IOptions<RateLimitSettings>>((limiter, settings) =>
+        {
+            limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            AddIpPolicy(limiter, "auth", settings.Value.Auth);
+            AddIpPolicy(limiter, "otp", settings.Value.Otp);
+            AddUserPolicy(limiter, "sensitive", settings.Value.Sensitive);
+            limiter.OnRejected = async (context, ct) =>
+            {
+                if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+                {
+                    context.HttpContext.Response.Headers.RetryAfter =
+                        ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+
+                await ProblemResponses.WriteAsync(context.HttpContext, StatusCodes.Status429TooManyRequests,
+                    "Too Many Requests", "RATE_LIMITED", ct);
+            };
+        });
+        return services;
+    }
+
+    /// <summary>Per signed-in user (the sub claim); falls back to the client address for an unauthenticated caller.</summary>
+    private static void AddUserPolicy(RateLimiterOptions limiter, string name, RateLimitPolicySettings settings)
+        => limiter.AddPolicy(name, context => RateLimitPartition.GetFixedWindowLimiter(
+            context.User.FindFirst("sub")?.Value is { Length: > 0 } sub ? $"user:{sub}" : $"ip:{ClientAddress.From(context) ?? "unknown"}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = settings.PermitLimit,
+                Window = TimeSpan.FromSeconds(settings.WindowSeconds),
+                QueueLimit = 0,
+                AutoReplenishment = true,
+            }));
+
+    public static IServiceCollection AddEmailDispatch(this IServiceCollection services)
+    {
+        services.AddHostedService<EmailDispatchJob>();
+        return services;
+    }
+
+    private static void AddIpPolicy(RateLimiterOptions limiter, string name, RateLimitPolicySettings settings)
+        => limiter.AddPolicy(name, context => RateLimitPartition.GetFixedWindowLimiter(
+            // Connection address; behind the platform proxy ReverseProxy:ClientIpHeader makes it the real client IP
+            // (X-Forwarded-For itself is never accepted: it is client-appendable).
+            ClientAddress.From(context) ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = settings.PermitLimit,
+                Window = TimeSpan.FromSeconds(settings.WindowSeconds),
+                QueueLimit = 0,
+                AutoReplenishment = true,
+            }));
+
+    /// <summary>Swagger services (the UI and document endpoints are only mapped in Development).</summary>
+    public static IServiceCollection AddApiSwagger(this IServiceCollection services)
+    {
+        services.AddEndpointsApiExplorer();
+        services.AddSwaggerGen(o =>
+        {
+            o.SwaggerDoc("v1", new OpenApiInfo { Title = "DigitalVault API", Version = "v1" });
+            o.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+            {
+                Type = SecuritySchemeType.Http,
+                Scheme = "bearer",
+                BearerFormat = "JWT",
+                Description = "Access token from /api/v1/auth/login.",
+            });
+            o.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+            {
+                [new OpenApiSecuritySchemeReference("Bearer", document)] = [],
+            });
+        });
+        return services;
+    }
+}

@@ -6,7 +6,7 @@ File này là "luật chơi" cho Claude Code và mọi subagent trong repository
 
 - **Tên dự án:** DigitalVault (tên nghiệp vụ: LegacyVault) — Backend.
 - **Mục tiêu:** Cho phép chủ sở hữu (Owner) lưu trữ an toàn tài sản số (tài khoản, ví crypto, tài liệu, thông tin đăng nhập...), phân bổ cho người thụ hưởng (Beneficiary), và bàn giao có kiểm soát sau khi Owner qua đời: Executor nộp giấy chứng tử → LegalVerifier thẩm định → hệ thống mở quyền truy cập đúng phần tài sản đã phân bổ.
-- **Giai đoạn hiện tại:** Sprint 0 — đã có blueprint + khung solution 3-Layer (.NET 10) + hạ tầng database transaction có test. **Chưa có entity/API nghiệp vụ.** Xem `docs/architecture/implementation-roadmap.md` để biết sprint đang chạy.
+- **Giai đoạn hiện tại:** Sprint 2 đang làm dở — đã có blueprint, khung solution 3-Layer (.NET 10), hạ tầng transaction có test và **Auth đầy đủ** (đăng ký, xác minh email, đăng nhập, refresh/logout, quên/đặt lại mật khẩu, profile, đổi/đặt mật khẩu, phiên đăng nhập, 2FA TOTP/Email + mã khôi phục, Google login; chưa có `GET /me/activity`). Các module nghiệp vụ khác (vault, asset, handover…) **chưa có**. Xem `docs/architecture/implementation-roadmap.md` để biết sprint đang chạy.
 - **Tài liệu kiến trúc (baseline đã/đang được duyệt):** `docs/architecture/`
   - `system-overview.md`, `backend-architecture.md`, `database-design.md`, `api-design.md`, `handover-workflow.md`, `implementation-roadmap.md`.
 - **Đặc tả đề tài (nguồn yêu cầu gốc):** `docs/requirements/project-requirements.md` — mã yêu cầu OWN/EXE/BEN/LEG/ADM, bảng đối chiếu và quyết định G1–G5. Mọi thiết kế/feature phải truy ngược về mã yêu cầu ở đây.

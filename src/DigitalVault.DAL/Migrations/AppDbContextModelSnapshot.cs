@@ -519,6 +519,43 @@ namespace DigitalVault.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.ExternalLogin", b =>
+                {
+                    b.Property<int>("ExternalLoginId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("ExternalLoginId"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("ProviderSubject")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("ExternalLoginId");
+
+                    b.HasIndex(new[] { "Provider", "ProviderSubject" }, "UQ_EXTERNAL_LOGINS_Provider_Subject")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "UserId", "Provider" }, "UQ_EXTERNAL_LOGINS_UserId_Provider")
+                        .IsUnique();
+
+                    b.ToTable("EXTERNAL_LOGINS", (string)null);
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.HandoverCase", b =>
                 {
                     b.Property<int>("HandoverId")
@@ -747,6 +784,64 @@ namespace DigitalVault.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.LoginChallenge", b =>
+                {
+                    b.Property<int>("LoginChallengeId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("LoginChallengeId"));
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ChallengeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character(64)")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("SecurityStamp")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("LoginChallengeId");
+
+                    b.HasIndex(new[] { "UserId" }, "IX_LOGIN_CHALLENGES_UserId");
+
+                    b.HasIndex(new[] { "ChallengeHash" }, "UQ_LOGIN_CHALLENGES_ChallengeHash")
+                        .IsUnique();
+
+                    b.ToTable("LOGIN_CHALLENGES", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_LOGIN_CHALLENGES_AttemptCount", "\"AttemptCount\" >= 0");
+
+                            t.HasCheckConstraint("CK_LOGIN_CHALLENGES_Method", "\"Method\" IN ('Email', 'Totp')");
+                        });
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.Message", b =>
                 {
                     b.Property<long>("MessageId")
@@ -828,6 +923,58 @@ namespace DigitalVault.DAL.Migrations
                     b.HasIndex(new[] { "UserId" }, "IX_NOTIFICATIONS_UserId");
 
                     b.ToTable("NOTIFICATIONS", (string)null);
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.OtpChallenge", b =>
+                {
+                    b.Property<int>("OtpChallengeId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("OtpChallengeId"));
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character(64)")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("OtpChallengeId");
+
+                    b.HasIndex(new[] { "UserId", "Purpose" }, "IX_OTP_CHALLENGES_UserId_Purpose");
+
+                    b.ToTable("OTP_CHALLENGES", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_OTP_CHALLENGES_AttemptCount", "\"AttemptCount\" >= 0");
+
+                            t.HasCheckConstraint("CK_OTP_CHALLENGES_Purpose", "\"Purpose\" IN ('EmailVerification', 'LoginTwoFactor', 'PasswordReset', 'BeneficiaryStepUp', 'AssetSecretStepUp', 'TwoFactorSetup', 'TwoFactorDisable', 'SetPassword')");
+                        });
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.PaymentTransaction", b =>
@@ -945,6 +1092,11 @@ namespace DigitalVault.DAL.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("CreatedByIp")
+                        .HasMaxLength(45)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(45)");
+
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -962,12 +1114,19 @@ namespace DigitalVault.DAL.Migrations
                         .IsUnicode(false)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<Guid?>("SecurityStamp")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("TokenHash")
                         .IsRequired()
                         .HasMaxLength(64)
                         .IsUnicode(false)
                         .HasColumnType("character(64)")
                         .IsFixedLength();
+
+                    b.Property<string>("UserAgent")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
 
                     b.Property<int>("UserId")
                         .HasColumnType("integer");
@@ -989,7 +1148,7 @@ namespace DigitalVault.DAL.Migrations
                         {
                             t.HasCheckConstraint("CK_REFRESH_TOKENS_Revoked", "((\"RevokedAt\" IS NULL) AND (\"RevokedReason\" IS NULL) OR (\"RevokedAt\" IS NOT NULL) AND (\"RevokedReason\" IS NOT NULL))");
 
-                            t.HasCheckConstraint("CK_REFRESH_TOKENS_RevokedReason", "\"RevokedReason\" IN ('Rotated', 'Logout', 'ReuseDetected', 'PasswordChanged', 'AdminRevoked')");
+                            t.HasCheckConstraint("CK_REFRESH_TOKENS_RevokedReason", "\"RevokedReason\" IN ('Rotated', 'Logout', 'ReuseDetected', 'PasswordChanged', 'AdminRevoked', 'PasswordReset', 'SessionRevoked', 'TwoFactorChanged')");
                         });
                 });
 
@@ -1094,11 +1253,17 @@ namespace DigitalVault.DAL.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("FailedCount")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("boolean");
 
                     b.Property<long?>("LastUsedTimeStep")
                         .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("LockedUntil")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Method")
                         .IsRequired()
@@ -1118,15 +1283,57 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasKey("TwoFactorId");
 
+                    b.HasIndex(new[] { "UserId" }, "UQ_TWO_FACTOR_AUTHS_UserId_Enabled")
+                        .IsUnique()
+                        .HasFilter("\"IsEnabled\" = true");
+
                     b.HasIndex(new[] { "UserId", "Method" }, "UQ_TWO_FACTOR_AUTHS_UserId_Method")
                         .IsUnique();
 
                     b.ToTable("TWO_FACTOR_AUTHS", null, t =>
                         {
+                            t.HasCheckConstraint("CK_TWO_FACTOR_AUTHS_FailedCount", "\"FailedCount\" >= 0");
+
                             t.HasCheckConstraint("CK_TWO_FACTOR_AUTHS_Method", "\"Method\" IN ('Email', 'Totp')");
 
                             t.HasCheckConstraint("CK_TWO_FACTOR_AUTHS_SecretEncrypted", "(\"Method\" <> 'Totp' OR \"SecretEncrypted\" IS NOT NULL)");
                         });
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.TwoFactorRecoveryCode", b =>
+                {
+                    b.Property<int>("TwoFactorRecoveryCodeId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("TwoFactorRecoveryCodeId"));
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character(64)")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("UsedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("TwoFactorRecoveryCodeId");
+
+                    b.HasIndex(new[] { "UserId", "CodeHash" }, "UQ_TWO_FACTOR_RECOVERY_CODES_UserId_CodeHash")
+                        .IsUnique();
+
+                    b.ToTable("TWO_FACTOR_RECOVERY_CODES", (string)null);
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.User", b =>
@@ -1153,6 +1360,9 @@ namespace DigitalVault.DAL.Migrations
                     b.Property<string>("Phone")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("SecurityStamp")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -1444,6 +1654,18 @@ namespace DigitalVault.DAL.Migrations
                     b.Navigation("Vault");
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.ExternalLogin", b =>
+                {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ExternalLogins_Users");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.HandoverCase", b =>
                 {
                     b.HasOne("DigitalVault.DAL.Entities.BeneficiaryAssignment", "Assignment")
@@ -1528,6 +1750,18 @@ namespace DigitalVault.DAL.Migrations
                     b.Navigation("Verifier");
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.LoginChallenge", b =>
+                {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_LoginChallenges_Users");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.Message", b =>
                 {
                     b.HasOne("DigitalVault.DAL.Entities.Conversation", "Conversation")
@@ -1565,6 +1799,18 @@ namespace DigitalVault.DAL.Migrations
                         .HasConstraintName("FK_Notif_Users");
 
                     b.Navigation("Handover");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.OtpChallenge", b =>
+                {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_OtpChallenges_Users");
 
                     b.Navigation("User");
                 });
@@ -1627,6 +1873,18 @@ namespace DigitalVault.DAL.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("FK_2FA_Users");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.TwoFactorRecoveryCode", b =>
+                {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_RecoveryCodes_Users");
 
                     b.Navigation("User");
                 });

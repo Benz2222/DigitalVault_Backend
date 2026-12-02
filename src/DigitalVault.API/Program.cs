@@ -1,12 +1,21 @@
+using DigitalVault.API.Configuration;
 using DigitalVault.API.ExceptionHandling;
+using DigitalVault.API.Extensions;
 using DigitalVault.BLL;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Resolved lazily from the final configuration (after WebApplicationFactory/host overrides are applied).
 builder.Services.AddBusinessLogic(sp => RequireConnectionString(sp.GetRequiredService<IConfiguration>()));
-builder.Services.AddControllers();
-builder.Services.AddProblemDetails();
+builder.Services.AddAuthOptions();
+builder.Services.AddApiAuthentication();
+builder.Services.AddApiControllers();
+builder.Services.AddApiCors();
+builder.Services.AddApiRateLimiting();
+builder.Services.AddEmailDispatch();
+builder.Services.AddApiSwagger();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 var app = builder.Build();
@@ -20,12 +29,44 @@ if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
     await app.Services.MigrateDatabaseAsync();
 }
 
+// Behind a platform proxy (e.g. Render + Cloudflare): take the client IP and scheme from the proxy. Must run first so
+// the exception handler, HSTS, HTTPS redirection and the rate limiter all see the real client address and scheme.
+var clientIpHeader = app.Services.GetRequiredService<IOptions<ReverseProxySettings>>().Value.ClientIpHeader;
+if (!string.IsNullOrEmpty(clientIpHeader))
+{
+    var forwarded = new ForwardedHeadersOptions
+    {
+        ForwardedForHeaderName = clientIpHeader,
+        ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+        ForwardLimit = 1,
+    };
+    // Clearing the trusted proxy lists is acceptable only because the container is reachable solely through the
+    // platform proxy, which overwrites the configured header (clients cannot supply it). Do not enable this setting
+    // for a service that is directly reachable from the internet.
+    forwarded.KnownProxies.Clear();
+    forwarded.KnownIPNetworks.Clear();
+    app.UseForwardedHeaders(forwarded);
+}
+
 app.UseExceptionHandler();
 if (!app.Environment.IsDevelopment())
 {
     app.UseHsts();
 }
 app.UseHttpsRedirection();
+
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
+app.UseCors();
+app.UseAuthentication();
+// After authentication so the "sensitive" policy can be keyed by the signed-in user; before authorization so
+// rejected callers are still limited.
+app.UseRateLimiter();
+app.UseAuthorization();
 
 app.MapControllers();
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));

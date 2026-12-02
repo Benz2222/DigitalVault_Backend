@@ -1,4 +1,6 @@
 using DigitalVault.DAL.Context;
+using DigitalVault.DAL.Repositories.Implementations;
+using DigitalVault.DAL.Repositories.Interfaces;
 using DigitalVault.DAL.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,6 +37,13 @@ public static class DependencyInjection
             npgsql => npgsql.EnableRetryOnFailure(maxRetryCount: 3, maxRetryDelay: TimeSpan.FromSeconds(5), errorCodesToAdd: null)));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<IDatabaseMigrator, DatabaseMigrator>();
+        services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
+        services.AddScoped<IOtpChallengeRepository, OtpChallengeRepository>();
+        services.AddScoped<IAuditLogRepository, AuditLogRepository>();
+        services.AddScoped<ILoginChallengeRepository, LoginChallengeRepository>();
+        services.AddScoped<ITwoFactorRepository, TwoFactorRepository>();
+        services.AddScoped<IExternalLoginRepository, ExternalLoginRepository>();
         return services;
     }
 }
