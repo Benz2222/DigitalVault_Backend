@@ -1,10 +1,18 @@
 version: 2
 updates:
+  # Small team: one grouped PR per ecosystem per month instead of one PR per package.
+  # Security updates are still opened immediately and separately by Dependabot.
   - package-ecosystem: nuget
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      nuget-dependencies:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ["*"]
