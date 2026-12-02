@@ -18,6 +18,12 @@ public partial class TwoFactorAuth : IHasCreatedAt, IHasUpdatedAt, IHasConcurren
 
     public bool IsEnabled { get; set; }
 
+    /// <summary>Wrong second-factor codes since the last correct one (any challenge, any account kind).</summary>
+    public int FailedCount { get; set; }
+
+    /// <summary>Set after too many wrong codes; the factor refuses every code until it passes.</summary>
+    public DateTime? LockedUntil { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

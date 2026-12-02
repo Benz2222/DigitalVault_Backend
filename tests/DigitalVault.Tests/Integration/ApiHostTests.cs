@@ -25,7 +25,7 @@ public sealed class ApiHostTests
                 .UseSetting("ConnectionStrings:Default", connectionString)
                 // Development appsettings enable migrate-on-startup; these tests never touch a database.
                 .UseSetting("Database:MigrateOnStartup", "false")
-                .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>(TestInfrastructure.AuthApiFactory.Defaults()) // required auth settings outside Development
                 {
                     ["ConnectionStrings:Default"] = connectionString,
                     ["Database:MigrateOnStartup"] = "false",

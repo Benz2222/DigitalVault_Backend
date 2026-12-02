@@ -73,8 +73,31 @@ Mỗi module dưới đây ghi "Phụ thuộc" là các **service BLL** và **re
 
 `TokenResponse`: `{ accessToken, accessTokenExpiresAt, refreshToken, refreshTokenExpiresAt, user: { id, fullName, email, roles[] } }`.
 
+**Đã implement (Login hoàn chỉnh, 02/12/2026):** toàn bộ bảng trên (`register`, `verify-email`, `resend-verification`, `login`, `2fa/verify`, `2fa/resend`, `google`, `refresh`, `logout`, `password/forgot`, `password/reset`) và toàn bộ §3 trừ `GET /me/activity` (để sau). `id`/`userId` là số nguyên (khóa `int`), không phải GUID. Hình dạng request/response và mã lỗi chi tiết của phần 2/3 nằm ở "Hợp đồng chi tiết (phần 2/3)" cuối §3. `register` trả 201 không kèm `Location` (chưa có endpoint đọc user theo id). Rate limit: `register/login/refresh/logout` dùng policy `auth` (10/phút/IP), `verify-email/resend-verification` dùng `otp` (5/phút/IP); vượt giới hạn ⇒ 429 `RATE_LIMITED` + `Retry-After`.
+
+**Mật khẩu mới (register, sau này reset/change):** 20–128 ký tự, có ít nhất một chữ và một chữ số (một hằng số `PasswordPolicy.MinLength` trong BLL). `login` **không** áp dụng mức tối thiểu (chỉ tối đa 128), nên mật khẩu ngắn sai vẫn trả 401 `INVALID_CREDENTIALS`.
+
+**Mã lỗi Auth** (ProblemDetails `code`):
+
+| HTTP | `code` | Khi nào |
+| --- | --- | --- |
+| 400 | `VALIDATION_FAILED` | Sai định dạng/độ dài/chính sách mật khẩu; thiếu hoặc sai JSON body (`errors` theo field, camelCase) |
+| 400 | `INVALID_OTP` | `verify-email` với mã sai / hết hạn / quá 5 lần thử / email không tồn tại (cùng một phản hồi) |
+| 401 | `UNAUTHENTICATED` | Thiếu/sai/hết hạn access token, user không còn Active, `sstamp` không khớp |
+| 401 | `INVALID_CREDENTIALS` | Sai email hoặc sai mật khẩu (không phân biệt) |
+| 401 | `ACCOUNT_LOCKED_OUT` | 5 lần sai liên tiếp ⇒ khóa 15 phút (kể cả khi nhập đúng mật khẩu); lần sai thứ 5 vẫn trả `INVALID_CREDENTIALS` |
+| 401 | `EMAIL_NOT_VERIFIED` | Mật khẩu đúng nhưng user còn `PendingVerification` |
+| 401 | `ACCOUNT_DISABLED` | Mật khẩu đúng nhưng user `Locked`/`Disabled` |
+| 401 | `INVALID_REFRESH_TOKEN` | Refresh token không tồn tại / hết hạn / đã thu hồi / user không Active / thua race refresh đồng thời |
+| 401 | `REFRESH_TOKEN_REUSED` | Dùng lại token đã xoay: cả family bị thu hồi |
+| 403 | `FORBIDDEN` | Đã đăng nhập nhưng sai role (policy) |
+| 409 | `EMAIL_ALREADY_EXISTS` | Email đã đăng ký (kể cả khác hoa/thường, khoảng trắng; kể cả race unique index) |
+| 429 | `RATE_LIMITED` | Vượt rate limit |
+
+`GET /api/v1/me` (Auth) → 200 `ProfileDto` (xem §3; superset của `{ id, fullName, email, roles[] }`, roles là role HIỆN TẠI trong DB). `verify-email`/`resend-verification`: `code` là chuỗi 6 chữ số; `resend-verification` luôn 204 (có cooldown 60 giây, trong lúc cooldown không gửi mail mới). `logout` luôn 204 nhưng chỉ thu hồi family nếu token thuộc người gọi.
+
 **Business rules**
-- Đăng ký luôn gán role **Owner**; không nhận role từ client. Chưa xác minh email ⇒ không login được.
+- Đăng ký luôn gán role **Owner**; không nhận role từ client (trường `role` trong body bị bỏ qua). Chưa xác minh email ⇒ không login được.
 - Thông báo lỗi login chung chung (`Invalid credentials`), không phân biệt sai email/sai mật khẩu.
 - 5 lần sai ⇒ khóa 15 phút. Mọi login thành công/thất bại ghi AuditLog.
 - Google: email chưa có ⇒ tạo user Owner với `EmailConfirmed = true` (Google đã verify); email đã có ⇒ liên kết `ExternalLogin` nếu `email_verified`. Tài khoản bật 2FA vẫn phải qua 2FA.
@@ -96,13 +119,77 @@ Mỗi module dưới đây ghi "Phụ thuộc" là các **service BLL** và **re
 | GET | `/me/2fa` | Auth | Trạng thái 2FA |
 | POST | `/me/2fa/totp/setup` | Auth | → `{ otpauthUri, manualKey }` (secret tạm, chưa bật) |
 | POST | `/me/2fa/totp/enable` | Auth | `{ code }` → `{ recoveryCodes[] }` (hiện 1 lần) |
-| POST | `/me/2fa/email/enable` | Auth | `{ code }` |
-| POST | `/me/2fa/disable` | Auth | `{ password, code }` |
+| POST | `/me/2fa/email/setup` | Auth | Gửi mã email để bật 2FA email → 204 |
+| POST | `/me/2fa/email/enable` | Auth | `{ code }` → `{ recoveryCodes[], tokens }` |
+| POST | `/me/2fa/disable/request-code` | Auth | Gửi mã email để tắt 2FA email → 204 |
+| POST | `/me/2fa/disable` | Auth | `{ password?, code }` → `TokenResponse` |
+| POST | `/me/password/request-code` | Auth | Gửi mã email cho luồng đặt mật khẩu lần đầu → 204 |
 | GET | `/me/sessions` | Auth | Danh sách refresh token còn hiệu lực (thiết bị, IP, thời gian) |
 | DELETE | `/me/sessions/{sessionId}` | Auth (own) | Revoke một phiên |
 | GET | `/me/activity` | Auth | AuditLog của chính mình (phân trang) |
 
 **Rules:** đổi mật khẩu/2FA ⇒ đổi `SecurityStamp`; không trả TOTP secret sau khi đã bật; không trả hash/token.
+
+### Hợp đồng chi tiết (phần 2/3, đã implement 02/12/2026)
+
+Mọi endpoint `/me/*` cần `Authorization: Bearer`; actor luôn lấy từ JWT. JSON camelCase.
+
+**Hình dạng**
+
+| Endpoint | Request | Response |
+| --- | --- | --- |
+| `GET /me` | — | 200 `{ id, fullName, email, phone, roles[], hasPassword, twoFactorEnabled, twoFactorMethod ("Totp"/"Email"/null), googleLinked }` |
+| `PUT /me` | `{ fullName, phone }` (email/roles không sửa được) | 200 `ProfileDto` |
+| `PUT /me/password` | `{ currentPassword, newPassword }` | 200 `TokenResponse` mới (mọi phiên khác bị thu hồi, phiên hiện tại được thay) |
+| `POST /me/password/request-code` | — | 204 (chỉ tài khoản chưa có mật khẩu) |
+| `POST /me/password` | `{ code, newPassword }` | 200 `TokenResponse` |
+| `GET /me/2fa` | — | 200 `{ enabled, method, recoveryCodesRemaining, totpSetupPending }` |
+| `POST /me/2fa/totp/setup` | `{ password? }` (bắt buộc nếu tài khoản có mật khẩu) | 200 `{ otpauthUri, manualKey }` (secret chưa bật; gọi lại sẽ thay secret tạm) |
+| `POST /me/2fa/totp/enable` | `{ code }` | 200 `{ recoveryCodes[10] ("XXXXX-XXXXX"), tokens: TokenResponse }` — mã khôi phục chỉ hiện một lần |
+| `POST /me/2fa/email/setup` | — | 204 (gửi mã 6 số tới email tài khoản) |
+| `POST /me/2fa/email/enable` | `{ code }` | 200 như `totp/enable` |
+| `POST /me/2fa/disable/request-code` | — | 204 (chỉ khi phương thức đang bật là Email) |
+| `POST /me/2fa/disable` | `{ password?, code }`; `code` = mã TOTP/email hiện tại hoặc mã khôi phục | 200 `TokenResponse` mới |
+| `GET /me/sessions` | — | 200 `[{ id, ip, userAgent, createdAt, lastUsedAt, expiresAt, isCurrent }]` |
+| `DELETE /me/sessions/{sessionId}` | — | 204 |
+
+Auth công khai bổ sung: `POST /auth/login` và `POST /auth/google` trả **202** `{ challengeId, method: "Totp"|"Email" }` khi tài khoản bật 2FA (chưa có token). Bước 2: `POST /auth/2fa/verify { challengeId, code }` → 200 `TokenResponse`; `code` là TOTP 6 số, mã email 6 số, hoặc mã khôi phục (`XXXXX-XXXXX`, không phân biệt hoa/thường và dấu gạch). `POST /auth/2fa/resend { challengeId }` → 204 (chỉ Email; luôn 204). `challengeId` hết hạn sau 5 phút, tối đa 5 lần thử, dùng một lần. `POST /auth/google { idToken }` → 200/202. `POST /auth/password/forgot { email }` → luôn 204. `POST /auth/password/reset { email, code, newPassword }` → 204, thu hồi mọi phiên.
+
+`sessionId` = `sid` trong access token = family của refresh token. Thu hồi phiên hiện tại bằng `DELETE` cũng được (client sẽ phải đăng nhập lại). Phiên của người khác ⇒ 404.
+
+**Mã lỗi bổ sung** (ProblemDetails `code`)
+
+| HTTP | `code` | Khi nào |
+| --- | --- | --- |
+| 400 | `VALIDATION_FAILED` | Sai định dạng/chính sách mật khẩu |
+| 400 | `INVALID_OTP` | Mã reset/đặt mật khẩu sai, hết hạn, quá 5 lần (cùng một phản hồi, kể cả email không tồn tại) |
+| 400 | `INVALID_PASSWORD` | Mật khẩu hiện tại/mật khẩu xác nhận sai (đếm vào khóa tài khoản) |
+| 400 | `INVALID_TWO_FACTOR_CODE` | Mã bật/tắt 2FA sai hoặc hết hạn |
+| 400 | `TOTP_SETUP_REQUIRED` | `totp/enable` khi chưa `totp/setup` (hoặc secret tạm không đọc được: setup lại) |
+| 401 | `INVALID_TWO_FACTOR_CODE` | `auth/2fa/verify`: mã sai, challenge không tồn tại/hết hạn/đã dùng/quá số lần, hoặc SecurityStamp đã đổi (cùng một phản hồi) |
+| 401 | `ACCOUNT_LOCKED_OUT` | Login khi tài khoản đang khóa; `2fa/verify` khi **phương thức 2FA** đang khóa (5 mã sai cộng dồn qua mọi challenge, cả tài khoản Google; 15 phút; đăng nhập/reset mật khẩu không reset) |
+| 401 | `INVALID_GOOGLE_TOKEN` | ID token sai chữ ký/audience/hết hạn, hoặc email chưa verify |
+| 401 | `ACCOUNT_DISABLED` / `EMAIL_NOT_VERIFIED` | Như login mật khẩu |
+| 403 | `ACCOUNT_LOCKED_OUT` | Endpoint `/me/*` cần xác nhận lại khi tài khoản đang khóa mật khẩu; `POST /me/2fa/disable` khi phương thức 2FA đang khóa |
+| 409 | `PASSWORD_NOT_SET` | Đổi mật khẩu cho tài khoản chỉ Google (dùng luồng đặt mật khẩu) |
+| 409 | `PASSWORD_ALREADY_SET` | Luồng đặt mật khẩu lần đầu khi đã có mật khẩu |
+| 400 | `PASSWORD_UNCHANGED` | `PUT /me/password`: mật khẩu hiện tại **đúng** nhưng mật khẩu mới trùng (chỉ xét sau khi kiểm tra khóa và mật khẩu hiện tại nên không là oracle; HTTP 400, không phải 409) |
+| 409 | `TWO_FACTOR_ALREADY_ENABLED` | Bật 2FA khi đã có một phương thức đang bật (chỉ một phương thức tại một thời điểm) |
+| 409 | `TWO_FACTOR_NOT_ENABLED` / `TWO_FACTOR_NOT_EMAIL` | Tắt khi chưa bật / xin mã email khi phương thức không phải Email |
+| 409 | `GOOGLE_ACCOUNT_MISMATCH` | Email đã liên kết với một Google account khác |
+| 429 | `RATE_LIMITED` | Vượt giới hạn (`otp` theo IP; `sensitive` theo user) |
+| 503 | `GOOGLE_LOGIN_NOT_CONFIGURED` / `GOOGLE_UNAVAILABLE` | Chưa cấu hình client id / không lấy được khóa Google |
+
+**Quy tắc đáng chú ý cho frontend**
+- Đổi/đặt mật khẩu, bật/tắt 2FA thay SecurityStamp và thu hồi mọi phiên: response trả `TokenResponse` mới (phiên mới), client phải thay token đang giữ. Access token cũ bị 401 `UNAUTHENTICATED` ngay.
+- Google chưa có tài khoản ⇒ tạo Owner không mật khẩu (`hasPassword=false`); email đã Active ⇒ liên kết và gửi mail thông báo; tài khoản còn `PendingVerification` ⇒ xóa mật khẩu/2FA/token của người đăng ký trước, rồi kích hoạt và liên kết.
+- `forgot` luôn 204 và không để lộ email có tồn tại; thời gian phản hồi được cân bằng.
+- Lỗi 2FA không phân biệt "sai mã" và "challenge hết hạn".
+- Logout và thu hồi phiên có hiệu lực **ngay**: access token của phiên đó nhận 401 `UNAUTHENTICATED` từ request kế tiếp (không đợi hết hạn 15 phút). Refresh xoay vòng không làm access token cũ của cùng phiên bị 401.
+- Refresh token cấp trước khi có cột stamp (hoặc cấp khi SecurityStamp đã khác) bị từ chối `INVALID_REFRESH_TOKEN`: người dùng phải đăng nhập lại.
+- Mã email 2FA: đăng nhập mới trong 60 giây sau lần gửi trước **không** gửi mail mới; mã còn hiệu lực vẫn dùng được.
+- Ký tự NUL (`\u0000`) trong bất kỳ trường chuỗi nào ⇒ 400 `VALIDATION_FAILED` (lỗi theo field).
+- Google quá thời gian chờ (10 giây) ⇒ 503 `GOOGLE_UNAVAILABLE`.
 
 ---
 

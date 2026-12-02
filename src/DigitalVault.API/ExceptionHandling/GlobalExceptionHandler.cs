@@ -38,6 +38,10 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                     Detail = v.Message
                 };
                 break;
+            case AuthenticationFailedException e:
+                httpContext.Response.Headers.WWWAuthenticate = "Bearer";
+                problem = Create(StatusCodes.Status401Unauthorized, "Unauthorized", e.Message);
+                break;
             case ForbiddenException e:
                 problem = Create(StatusCodes.Status403Forbidden, "Forbidden", e.Message);
                 break;
@@ -49,6 +53,9 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 break;
             case BusinessRuleException e:
                 problem = Create(StatusCodes.Status422UnprocessableEntity, "Business rule violation", e.Message);
+                break;
+            case ServiceUnavailableException e:
+                problem = Create(StatusCodes.Status503ServiceUnavailable, "Service Unavailable", e.Message);
                 break;
             case BadHttpRequestException b:
                 _logger.LogWarning("Bad HTTP request with status {StatusCode}. TraceId {TraceId}", b.StatusCode, traceId);

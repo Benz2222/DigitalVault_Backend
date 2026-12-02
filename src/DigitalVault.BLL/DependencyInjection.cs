@@ -1,4 +1,9 @@
 using DigitalVault.BLL.Common;
+using DigitalVault.BLL.Configuration;
+using DigitalVault.BLL.Integrations;
+using DigitalVault.BLL.Security;
+using DigitalVault.BLL.Services.Auth;
+using Microsoft.Extensions.Options;
 using DigitalVault.BLL.Interfaces;
 using DigitalVault.BLL.Services.Common;
 using DigitalVault.DAL;
@@ -29,6 +34,28 @@ public static class DependencyInjection
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<IRandomProvider, CryptoRandomProvider>();
         services.AddScoped<ITransactionManager, TransactionManager>();
+
+        services.AddSingleton<IPasswordService, PasswordService>();
+        services.AddSingleton<ITokenService, TokenService>();
+        services.TryAddSingleton<IEmailSender>(sp =>
+            sp.GetRequiredService<IOptions<SmtpOptions>>().Value.IsConfigured
+                ? ActivatorUtilities.CreateInstance<SmtpEmailSender>(sp)
+                : ActivatorUtilities.CreateInstance<FileEmailSender>(sp));
+        services.AddScoped<IAuditService, AuditService>();
+        services.AddScoped<IOtpService, OtpService>();
+        services.AddSingleton<IEncryptionService, EncryptionService>();
+        services.AddSingleton<ITotpService, TotpService>();
+        services.AddSingleton<EmailDispatchQueue>();
+        services.TryAddSingleton<IEmailDispatcher>(sp => sp.GetRequiredService<EmailDispatchQueue>());
+        services.TryAddSingleton<IGoogleTokenValidator, GoogleTokenValidator>();
+        services.AddScoped<SessionIssuer>();
+        services.AddScoped<SignInCoordinator>();
+        services.AddScoped<TwoFactorCodeChecker>();
+        services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<IGoogleAuthService, GoogleAuthService>();
+        services.AddScoped<IAccountService, AccountService>();
+        services.AddScoped<ITwoFactorService, TwoFactorService>();
+        services.AddScoped<ITokenValidationService, TokenValidationService>();
 
         return services;
     }

@@ -29,6 +29,45 @@ Notes:
   `ConnectionStrings__Default` environment variable), because `appsettings.Development.json` uses 5432.
 - `API_PORT` in `.env` sets the host port of the containerised API (default 8080).
 
+## Auth in development
+
+Endpoints under `/api/v1/auth` (register, verify-email, resend-verification, login, refresh, logout) and `GET /api/v1/me`.
+The quick start above needs **no auth setup**:
+
+- Without `Jwt:SigningKey` / `Otp:HashKey` the API generates random per-process keys in Development (it logs a warning, never
+  the values), so tokens and pending codes stop working after a restart.
+- Without SMTP settings, verification emails are written as text files to `src/DigitalVault.API/App_Data/mail/` (git-ignored; change
+  with `Email:DropDirectory`). The file contains the 6-digit code; the application log never does. In the containerised API
+  (non-root) the folder is `/tmp/digitalvault-mail`: `docker compose exec api sh -c "cat /tmp/digitalvault-mail/*"`.
+- New passwords must be 20-128 characters with at least one letter and one digit (`PasswordPolicy.MinLength`); login accepts any
+  length up to 128 so a wrong short password is a normal 401.
+- Swagger UI is at `/swagger` (Development only). Browsers on `http://localhost:5173` and `http://localhost:3000` are allowed by CORS.
+
+Outside Development the API **refuses to start** unless these are set (user-secrets or environment variables, never committed):
+`Jwt__SigningKey` and `Otp__HashKey` (at least 32 bytes each), `Jwt__Issuer`/`Jwt__Audience` (defaults in `appsettings.json`),
+`Smtp__Host`, `Smtp__Port`, `Smtp__UserName`, `Smtp__Password`, `Smtp__FromAddress`, and the encryption key
+`Encryption__CurrentKekVersion` + `Encryption__Keks__<version>` (base64 of exactly 32 random bytes, e.g. `openssl rand -base64 32`).
+Other knobs: `Cors__AllowedOrigins__0`, `RateLimiting__Auth__PermitLimit` / `RateLimiting__Otp__PermitLimit` (defaults 10 and 5 per
+minute per IP) and `RateLimiting__Sensitive__PermitLimit` (per signed-in user, for password/2FA changes).
+
+### Forgot password, profile, sessions, 2FA
+
+> **Nhiều dev dùng chung một database (ví dụ Supabase)** phải dùng chung `Encryption:Keks:1` và `Otp:HashKey` qua user-secrets: TOTP secret mã hóa bằng KEK, mã khôi phục và OTP băm bằng `Otp:HashKey`; khác khóa thì secret/mã đã lưu của người khác không đọc/kiểm được. (Development tự sinh khóa ngẫu nhiên riêng cho mỗi máy; chỉ ổn khi mỗi dev dùng DB local riêng.) Developers sharing one database must share both values through user-secrets.
+
+All of these are in the same mail drop folder in Development (reset codes, 2FA codes, notices). `docs/architecture/api-design.md`
+has the exact request/response shapes and error codes.
+
+- **2FA (TOTP)**: `POST /me/2fa/totp/setup` returns the secret and an `otpauth://` URI; enter the code from any authenticator
+  app at `POST /me/2fa/totp/enable` to get 10 one-time recovery codes. To test without a phone, compute the code from the base32
+  secret with any RFC 6238 tool (SHA-1, 6 digits, 30 s). **2FA (email)**: `POST /me/2fa/email/setup`, then `/enable` with the mailed code.
+- TOTP secrets are encrypted with the key `Encryption:Keks:<version>`. In Development, when no key is configured, a random key is
+  generated once into `src/DigitalVault.API/App_Data/dev-kek.txt` (git-ignored; override with `Encryption:DevKeyFile`) so that
+  enrolled authenticators survive restarts. If the file cannot be written an in-memory key is used and TOTP secrets are lost on
+  restart. Deleting the file makes existing TOTP secrets unreadable (those users must re-enrol). Never use this key outside Development.
+- **Google sign-in**: set `Google__ClientId` (the OAuth *web* client id, not a secret). Without it `POST /auth/google` answers
+  503 `GOOGLE_LOGIN_NOT_CONFIGURED` and the rest of the API works. The frontend obtains an ID token (Google Identity Services) and
+  posts it as `{ "idToken": "..." }`. Only tokens for that audience, with a verified email, are accepted.
+
 ## Full Docker (API in a container, optional)
 
 ```bash
@@ -47,7 +86,7 @@ dotnet test        # integration tests start their own PostgreSQL container (Tes
 Workflow: `.github/workflows/ci-cd.yml`.
 
 - `build-test` runs on every push to `main`, `setup/**`, `feature/**` and on tags `v*.*.*`, on pull requests to `main`, and manually (`workflow_dispatch`): restore, build (Release), test (Testcontainers starts PostgreSQL on the runner). Test results (`.trx`) are uploaded as an artifact.
-- `docker` runs only after `build-test` succeeds on a push to `main` or a `v*.*.*` tag: builds `src/DigitalVault.API/Dockerfile` and pushes it to GitHub Container Registry as `ghcr.io/<owner-lowercase>/digitalvault-api` with tags `latest` (main), `sha-<short>` and semver (tags). Nothing is deployed to any server yet.
+- `docker` runs only after `build-test` succeeds on a push to `main` or a `v*.*.*` tag: builds `src/DigitalVault.API/Dockerfile` and pushes it to GitHub Container Registry as `ghcr.io/<owner-lowercase>/digitalvault-api` with tags `latest` (main), `sha-<short>` and semver (tags). On `main` it then calls the Render deploy hook if the `RENDER_DEPLOY_HOOK_URL` secret is set (see [docs/deployment.md](docs/deployment.md)).
 
 ```bash
 docker login ghcr.io -u <github-user>      # password: a personal access token with read:packages
