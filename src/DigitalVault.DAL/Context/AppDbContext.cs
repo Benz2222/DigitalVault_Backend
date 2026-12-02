@@ -49,6 +49,8 @@ public partial class AppDbContext : DbContext
 
     public virtual DbSet<Notification> Notifications { get; set; }
 
+    public virtual DbSet<OtpChallenge> OtpChallenges { get; set; }
+
     public virtual DbSet<PaymentTransaction> PaymentTransactions { get; set; }
 
     public virtual DbSet<ProofOfLife> ProofOfLives { get; set; }
@@ -60,6 +62,12 @@ public partial class AppDbContext : DbContext
     public virtual DbSet<SubscriptionPlan> SubscriptionPlans { get; set; }
 
     public virtual DbSet<TwoFactorAuth> TwoFactorAuths { get; set; }
+
+    public virtual DbSet<TwoFactorRecoveryCode> TwoFactorRecoveryCodes { get; set; }
+
+    public virtual DbSet<ExternalLogin> ExternalLogins { get; set; }
+
+    public virtual DbSet<LoginChallenge> LoginChallenges { get; set; }
 
     public virtual DbSet<User> Users { get; set; }
 
@@ -581,6 +589,29 @@ public partial class AppDbContext : DbContext
                 .HasConstraintName("FK_ProofOfLife_Users");
         });
 
+        modelBuilder.Entity<OtpChallenge>(entity =>
+        {
+            entity.HasKey(e => e.OtpChallengeId);
+
+            entity.ToTable("OTP_CHALLENGES", t =>
+            {
+                t.HasCheckConstraint("CK_OTP_CHALLENGES_Purpose", sql.InEnum<OtpPurpose>(nameof(OtpChallenge.Purpose)));
+                t.HasCheckConstraint("CK_OTP_CHALLENGES_AttemptCount", sql.Gte(nameof(OtpChallenge.AttemptCount), 0));
+            });
+
+            entity.HasIndex(e => new { e.UserId, e.Purpose }, "IX_OTP_CHALLENGES_UserId_Purpose");
+
+            AsString(entity.Property(e => e.Purpose), 30);
+            entity.Property(e => e.CodeHash).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+            ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
+
+            // Technical table owned by the user: removed together with the account (allowed cascade).
+            entity.HasOne(d => d.User).WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_OtpChallenges_Users");
+        });
+
         modelBuilder.Entity<RefreshToken>(entity =>
         {
             entity.ToTable("REFRESH_TOKENS", t =>
@@ -604,6 +635,8 @@ public partial class AppDbContext : DbContext
                 .HasFilter(sql.IsNotNull(nameof(RefreshToken.ReplacedByTokenId)));
 
             entity.Property(e => e.TokenHash).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+            entity.Property(e => e.CreatedByIp).HasMaxLength(45).IsUnicode(false);
+            entity.Property(e => e.UserAgent).HasMaxLength(256);
             AsString(entity.Property(e => e.RevokedReason), 30);
             ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
 
@@ -616,6 +649,67 @@ public partial class AppDbContext : DbContext
                 .HasForeignKey(d => d.ReplacedByTokenId)
                 .OnDelete(DeleteBehavior.NoAction)
                 .HasConstraintName("FK_RefreshTokens_ReplacedBy");
+        });
+
+        modelBuilder.Entity<ExternalLogin>(entity =>
+        {
+            entity.HasKey(e => e.ExternalLoginId);
+
+            entity.ToTable("EXTERNAL_LOGINS");
+
+            entity.HasIndex(e => new { e.Provider, e.ProviderSubject }, "UQ_EXTERNAL_LOGINS_Provider_Subject").IsUnique();
+
+            entity.HasIndex(e => new { e.UserId, e.Provider }, "UQ_EXTERNAL_LOGINS_UserId_Provider").IsUnique();
+
+            entity.Property(e => e.Provider).HasMaxLength(30).IsUnicode(false);
+            entity.Property(e => e.ProviderSubject).HasMaxLength(255).IsUnicode(false);
+
+            // Technical table owned by the user: removed together with the account (allowed cascade).
+            entity.HasOne(d => d.User).WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_ExternalLogins_Users");
+        });
+
+        modelBuilder.Entity<LoginChallenge>(entity =>
+        {
+            entity.HasKey(e => e.LoginChallengeId);
+
+            entity.ToTable("LOGIN_CHALLENGES", t =>
+            {
+                t.HasCheckConstraint("CK_LOGIN_CHALLENGES_Method", sql.InEnum<TwoFactorMethod>(nameof(LoginChallenge.Method)));
+                t.HasCheckConstraint("CK_LOGIN_CHALLENGES_AttemptCount", sql.Gte(nameof(LoginChallenge.AttemptCount), 0));
+            });
+
+            entity.HasIndex(e => e.ChallengeHash, "UQ_LOGIN_CHALLENGES_ChallengeHash").IsUnique();
+
+            entity.HasIndex(e => e.UserId, "IX_LOGIN_CHALLENGES_UserId");
+
+            entity.Property(e => e.ChallengeHash).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+            AsString(entity.Property(e => e.Method), 20);
+            ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
+
+            entity.HasOne(d => d.User).WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_LoginChallenges_Users");
+        });
+
+        modelBuilder.Entity<TwoFactorRecoveryCode>(entity =>
+        {
+            entity.HasKey(e => e.TwoFactorRecoveryCodeId);
+
+            entity.ToTable("TWO_FACTOR_RECOVERY_CODES");
+
+            entity.HasIndex(e => new { e.UserId, e.CodeHash }, "UQ_TWO_FACTOR_RECOVERY_CODES_UserId_CodeHash").IsUnique();
+
+            entity.Property(e => e.CodeHash).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+            ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
+
+            entity.HasOne(d => d.User).WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_RecoveryCodes_Users");
         });
 
         modelBuilder.Entity<Role>(entity =>
@@ -658,9 +752,15 @@ public partial class AppDbContext : DbContext
                     SqlDialect.Or(
                         sql.NotEq(nameof(TwoFactorAuth.Method), nameof(TwoFactorMethod.Totp)),
                         sql.IsNotNull(nameof(TwoFactorAuth.SecretEncrypted))));
+                t.HasCheckConstraint("CK_TWO_FACTOR_AUTHS_FailedCount", sql.Gte(nameof(TwoFactorAuth.FailedCount), 0));
             });
 
             entity.HasIndex(e => new { e.UserId, e.Method }, "UQ_TWO_FACTOR_AUTHS_UserId_Method").IsUnique();
+
+            // At most one enabled method per user (pending, disabled rows are not constrained).
+            entity.HasIndex(e => e.UserId, "UQ_TWO_FACTOR_AUTHS_UserId_Enabled")
+                .IsUnique()
+                .HasFilter(sql.IsTrue(nameof(TwoFactorAuth.IsEnabled)));
 
             AsString(entity.Property(e => e.Method), 20);
             entity.Property(e => e.SecretEncrypted).HasMaxLength(256);

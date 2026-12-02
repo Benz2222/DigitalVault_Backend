@@ -25,17 +25,19 @@ internal sealed partial class SqlDialect
 
     private readonly char _open;
     private readonly char _close;
+    private readonly string _true;
 
-    private SqlDialect(char open, char close)
+    private SqlDialect(char open, char close, string trueLiteral)
     {
         _open = open;
         _close = close;
+        _true = trueLiteral;
     }
 
     public static SqlDialect For(string? providerName) => providerName switch
     {
-        SqlServerProvider => new SqlDialect('[', ']'),
-        NpgsqlProvider => new SqlDialect('"', '"'),
+        SqlServerProvider => new SqlDialect('[', ']', "1"),
+        NpgsqlProvider => new SqlDialect('"', '"', "true"),
         _ => throw new NotSupportedException($"Database provider '{providerName}' is not supported by {nameof(SqlDialect)}."),
     };
 
@@ -71,6 +73,9 @@ internal sealed partial class SqlDialect
     public string Eq(string column, string value) => $"{Col(column)} = {Literal(value)}";
 
     public string NotEq(string column, string value) => $"{Col(column)} <> {Literal(value)}";
+
+    /// <summary>Boolean column is set (<c>= true</c> / <c>= 1</c>), valid as a filtered-index predicate.</summary>
+    public string IsTrue(string column) => $"{Col(column)} = {_true}";
 
     public string IsNull(string column) => $"{Col(column)} IS NULL";
 

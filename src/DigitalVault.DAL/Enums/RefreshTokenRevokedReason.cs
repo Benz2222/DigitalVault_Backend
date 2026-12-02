@@ -7,4 +7,7 @@ public enum RefreshTokenRevokedReason
     ReuseDetected,
     PasswordChanged,
     AdminRevoked,
+    PasswordReset,
+    SessionRevoked,
+    TwoFactorChanged,
 }

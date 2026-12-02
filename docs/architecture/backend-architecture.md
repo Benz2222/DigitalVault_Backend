@@ -233,15 +233,15 @@ Options pattern + `ValidateOnStart()`: `JwtOptions`, `EncryptionOptions`, `Stora
 3. Correlation ID middleware (`X-Correlation-Id` đưa vào log scope và AuditLog).
 4. Security headers (`nosniff`, `Referrer-Policy`, `X-Frame-Options: DENY`).
 5. `UseCors()` với allowlist từ config.
-6. `UseRateLimiter()`.
-7. `UseAuthentication()` → `UseAuthorization()`.
+6. `UseAuthentication()`.
+7. `UseRateLimiter()` (đặt **sau** authentication để policy `sensitive` phân vùng theo claim `sub`; các policy theo IP không bị ảnh hưởng) → `UseAuthorization()`.
 8. `MapControllers()`. Swagger chỉ ở Development.
 
 ## 9. Authentication & authorization
 
 | Thành phần | Thiết kế | Layer |
 | --- | --- | --- |
-| Password | `PasswordHasher<User>` (PBKDF2) từ `Microsoft.Extensions.Identity.Core`; policy ≥ 10 ký tự, có chữ & số | BLL/Security |
+| Password | `PasswordHasher<User>` (PBKDF2) từ `Microsoft.Extensions.Identity.Core`; policy mật khẩu **mới** 20–128 ký tự, có chữ & số (hằng số duy nhất `PasswordPolicy.MinLength` trong BLL; login không áp dụng mức tối thiểu, chỉ giới hạn tối đa) | BLL/Security |
 | Access token | JWT HS256 15 phút; claims `sub`, `email`, `role`, `sstamp`, `jti` | Phát token: BLL; validate: API |
 | Refresh token | 256-bit random, lưu SHA-256 hash, 7 ngày, xoay vòng; dùng lại token cũ thì revoke cả family | BLL + DAL |
 | Kiểm tra mỗi request | `OnTokenValidated`: user Active, không khóa, `SecurityStamp` khớp (cache ≤ 60s) | API gọi BLL |
@@ -304,7 +304,8 @@ MVP chạy một instance. Nếu chạy nhiều instance cần thêm khóa DB ho
 | Policy | Áp dụng | Giới hạn gợi ý |
 | --- | --- | --- |
 | `auth` | login, register, google, refresh, password reset | 10 req/phút/IP |
-| `otp` | gửi/verify OTP | 5 req/phút/user hoặc IP |
+| `otp` | gửi/verify OTP, quên/đặt lại mật khẩu, 2FA verify/resend, các endpoint xin mã email | 5 req/phút/IP |
+| `sensitive` | đổi/đặt mật khẩu, bật/tắt 2FA, thu hồi phiên | 10 req/phút/user (`RateLimiting:Sensitive`) |
 | `upload` | endpoint upload | 20 req/giờ/user |
 | `default` | còn lại | 120 req/phút/user |
 
@@ -322,19 +323,48 @@ URL prefix cố định `/api/v1`, không cài package versioning ở MVP.
 
 DB cho integration test: **PostgreSQL qua Testcontainers** (thay R7 = LocalDB sau khi chuyển provider). Một container `postgres:17` cho cả lần chạy, mỗi test class một database riêng, xóa khi xong; không dùng database dev/dùng chung.
 
-## 18. Package baseline (đã cài: EF Core SqlServer 10.0.15, xUnit, Mvc.Testing 10.0.15; còn lại cài theo sprint)
+## 18. Package baseline (đã cài: EF Core Npgsql 10, xUnit, Mvc.Testing 10.0.15 và các package Auth phần 1 đánh dấu "đã cài"; còn lại cài theo sprint)
 
 | Project | Package | Lý do |
 | --- | --- | --- |
-| API | `Microsoft.AspNetCore.Authentication.JwtBearer` | JWT |
-| API | `Swashbuckle.AspNetCore` | Swagger (dev) |
-| API | `FluentValidation`, `FluentValidation.DependencyInjectionExtensions` | API validation |
-| BLL | `Microsoft.Extensions.Identity.Core` | `PasswordHasher<T>` |
-| BLL | `Google.Apis.Auth` | Validate Google ID token |
-| BLL | `MailKit` | SMTP |
-| BLL | `Otp.NET` *(tùy chọn)* | TOTP, hoặc tự viết theo RFC 6238 |
+| API | `Microsoft.AspNetCore.Authentication.JwtBearer` 10.0.15 | JWT (đã cài) |
+| API | `Swashbuckle.AspNetCore` 11.0.1 | Swagger (dev) (đã cài) |
+| API | `FluentValidation`, `FluentValidation.DependencyInjectionExtensions` 12.2.0 | API validation (đã cài) |
+| BLL | `Microsoft.Extensions.Identity.Core` 10.0.15 | `PasswordHasher<T>` (đã cài) |
+| BLL | `Microsoft.IdentityModel.JsonWebTokens` 8.25.0 | Phát JWT access token (`JsonWebTokenHandler`); cùng họ phiên bản với JwtBearer (đã cài, Auth phần 1) |
+| BLL | `Google.Apis.Auth` 1.78.0 | Validate Google ID token (đã cài, ghim phiên bản, đã kiểm tra `--vulnerable`) |
+| BLL | `MailKit` 5.0.0 | SMTP (TLS bắt buộc) (đã cài) |
+| BLL | ~~`Otp.NET`~~ | Không dùng: TOTP tự viết theo RFC 6238 (`Security/TotpService.cs`, test bằng vector RFC) |
 | DAL | `Npgsql.EntityFrameworkCore.PostgreSQL`, `Microsoft.EntityFrameworkCore.Design` | PostgreSQL, migrations |
 | Tests | `Testcontainers.PostgreSql` | Postgres tạm cho integration test |
 | Tests | `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, `Microsoft.AspNetCore.Mvc.Testing` | Test |
 
 Không dùng (trừ khi user duyệt): Clean Architecture layers, CQRS, MediatR, DDD aggregates, AutoMapper, generic repository, Serilog, microservices.
+
+## 19. Auth phần 1 — những điểm triển khai cần biết (02/12/2026)
+
+- **Cấu hình & secret:** `Jwt:SigningKey` (≥ 32 byte), `Jwt:Issuer`, `Jwt:Audience`, `Otp:HashKey` (≥ 32 byte), `Smtp:*` (`Host`, `Port`, `UserName`, `Password`, `FromAddress`, `FromName`). Options validate lúc khởi động (`ValidateOnStart`): **ngoài Development** thiếu/ngắn key hoặc thiếu SMTP ⇒ app dừng với thông báo nêu tên setting (không in giá trị). **Chỉ ở Development**: thiếu key ⇒ sinh key ngẫu nhiên theo process (log cảnh báo, không log giá trị; token/OTP cũ mất khi restart) và không có SMTP ⇒ mail ghi ra file dưới `App_Data/mail` (git-ignored; đổi bằng `Email:DropDirectory`; lỗi ghi file chỉ log, không làm hỏng request).
+- **Chống brute force OTP:** HMAC-SHA256 gắn `userId:purpose:code`, tối đa 5 lần sai, hết hạn 5 phút, dùng một lần, cooldown gửi lại 60 giây, mã mới vô hiệu mã cũ. Số lần sai được commit dù request trả lỗi (service trả kết quả, controller mới ném lỗi sau commit).
+- **Refresh token:** SHA-256 hex; xoay vòng trong cùng `FamilyId`; dùng lại token đã xoay ⇒ revoke cả family, ghi audit, commit rồi trả 401 `REFRESH_TOKEN_REUSED`. Hai request đồng thời cùng token: đúng một request thành công (so `ConcurrencyStamp`); request thua trả 401. **Lưu ý:** một bản sao đến *sau khi* request thắng đã commit không phân biệt được với replay nên cũng revoke family (xem quyết định mở trong báo cáo: grace window).
+- **Rate limit:** policy `auth` (10/phút/IP) và `otp` (5/phút/IP), chỉnh bằng `RateLimiting:Auth|Otp:PermitLimit|WindowSeconds`; phân vùng theo IP client: mặc định là IP kết nối trực tiếp; sau reverse proxy đặt `ReverseProxy:ClientIpHeader` (Render: `CF-Connecting-IP`). **Không** tin `X-Forwarded-For`.
+- **CORS:** allowlist `Cors:AllowedOrigins` (mặc định rỗng; Development cho `http://localhost:5173`, `http://localhost:3000`); từ chối `*`, origin có `/` cuối.
+- **Token check mỗi request:** `OnTokenValidated` gọi `ITokenValidationService` (user Active + `sstamp` khớp) và thay role trong token bằng role HIỆN TẠI trong DB; chưa cache (có thể thêm cache ≤ 60s sau).
+
+## 20. Auth phần 2/3 — những điểm triển khai cần biết (02/12/2026)
+
+- **Mã hóa:** `EncryptionOptions` (`Encryption:Keks:{version}` base64 32 byte, `Encryption:CurrentKekVersion`, `Encryption:DevKeyFile`). TOTP secret mã hóa AES-256-GCM bằng KEK trực tiếp (chưa có DEK theo bản ghi; envelope đầy đủ dành cho asset/file), AAD gắn user và mục đích `totp-secret`, phiên bản KEK nằm trong ciphertext để xoay khóa. Ngoài Development thiếu/sai key ⇒ app dừng lúc khởi động; Development tự sinh key vào `App_Data/dev-kek.txt` (git-ignored), không ghi được thì dùng key trong bộ nhớ.
+- **Mã khôi phục 2FA:** 10 mã × 10 ký tự, chỉ lưu HMAC có khóa (domain `recovery`, khóa `Otp:HashKey`), dùng một lần. TOTP replay bị chặn bằng bước thời gian đã dùng.
+- **Đăng nhập 2 bước:** `LoginChallenge` (id ngẫu nhiên 32 byte, chỉ lưu SHA-256; 5 phút, 5 lần thử, gắn `SecurityStamp` lúc phát, tiêu thụ bằng `ConcurrencyStamp` nên token chỉ phát một lần). Mã 2FA sai được đếm **trên chính phương thức 2FA** (`TWO_FACTOR_AUTHS.FailedCount`/`LockedUntil`), cộng dồn qua mọi challenge, cho cả tài khoản không có mật khẩu (Google); 5 lần sai ⇒ khóa 15 phút (`ACCOUNT_LOCKED_OUT`) ở `2fa/verify` và `2fa/disable`. Chỉ một mã đúng hoặc việc khóa hết hạn mới reset; đăng nhập bằng mật khẩu hay reset mật khẩu **không** reset. Challenge mới trong 60 giây cooldown của mã email không phát mã mới (mã còn hiệu lực vẫn dùng được trên challenge mới). Một lần OTP thành công vô hiệu mọi mã còn sống cùng mục đích.
+- **Phiên:** `sid` trong access token = `FamilyId` của refresh token = session id; `REFRESH_TOKENS` thêm `CreatedByIp`, `UserAgent`, `SecurityStamp` (nullable; refresh từ chối token có stamp khác stamp hiện tại của user, **null = bị từ chối**, nghĩa là phiên cũ phải đăng nhập lại). Mỗi request kiểm tra trong cùng một query rằng family `sid` còn một refresh token chưa thu hồi và chưa hết hạn, nên logout / thu hồi phiên có hiệu lực ngay (xoay token bình thường không gây 401 vì token mới cùng family). Đổi/đặt/reset mật khẩu và bật/tắt 2FA đổi `SecurityStamp` + thu hồi mọi refresh token, trả phiên mới khi người gọi vẫn đăng nhập.
+- **Email:** `IEmailDispatcher` đưa mail vào `Channel` (`EmailDispatchQueue`), `EmailDispatchJob` gửi nền: mỗi mail một task (mail đang chờ retry không chặn mail khác, tối đa 4 lần gửi song song), chỉ dừng khi token của host bị hủy (một `OperationCanceledException` khác như SMTP timeout chỉ là lỗi tạm), lỗi vĩnh viễn (`PermanentEmailFailureException`: địa chỉ sai, SMTP 5xx) không retry, SMTP timeout 15 giây (`Smtp:TimeoutSeconds`), khi tắt host gửi nốt phần còn lại trong tối đa 10 giây (mỗi mail một lần thử), phần chưa gửi được thì mất. Mail chỉ được xếp hàng **sau commit**, không tạo timing oracle (forgot-password luôn ghi một audit để cân bằng thời gian). Test dùng `ImmediateEmailDispatcher`.
+- **Google:** khớp `(Google, sub)` trước, không khớp theo email đơn thuần; email mới ⇒ Owner Active không mật khẩu; email Active có sẵn ⇒ liên kết + mail thông báo; `PendingVerification` ⇒ xóa mật khẩu/2FA/token/OTP, đổi stamp, kích hoạt rồi liên kết; Locked/Disabled ⇒ `ACCOUNT_DISABLED`; khác `sub` trên tài khoản đã liên kết ⇒ 409 `GOOGLE_ACCOUNT_MISMATCH`. Race lần đầu xử lý bằng vòng retry (10 lần, có jitter) trên `DUPLICATE_DATA`/`CONCURRENCY_CONFLICT`. Token Google được kiểm tra audience = `Google:ClientId`; thiếu client id ⇒ 503 chứ app vẫn chạy.
+- **Migration mới:** `AddTwoFactorSessionsAndExternalLogins` (bảng `EXTERNAL_LOGINS`, `LOGIN_CHALLENGES`, `TWO_FACTOR_RECOVERY_CODES`; cột `CreatedByIp`/`UserAgent`/`SecurityStamp` trên `REFRESH_TOKENS`, `FailedCount`/`LockedUntil` và unique index có điều kiện trên `TWO_FACTOR_AUTHS`; thêm giá trị enum `OtpPurpose`/`RefreshTokenRevokedReason`). Migration này chưa áp dụng ở đâu nên đã được tạo lại một lần (review 02/12/2026); `InitialCreate` và `AddAuthOtpAndSecurityStamp` không bị sửa.
+- **"Tối đa một phương thức 2FA bật"** được ép bằng unique index có điều kiện `UQ_TWO_FACTOR_AUTHS_UserId_Enabled` (`WHERE IsEnabled`, vị từ nằm trong `SqlDialect.IsTrue`) và ở tầng ứng dụng; hàng đang chờ (chưa bật) không bị ràng buộc nên đổi phương thức không vi phạm.
+- **Dữ liệu đầu vào:** ký tự NUL trong bất kỳ chuỗi nào của body ⇒ 400 `VALIDATION_FAILED` (`ValidationFilter`), vì PostgreSQL không lưu được NUL; cắt chuỗi (user agent, tên Google) không chặt đôi cặp surrogate. Google validator có timeout 10 giây ⇒ 503 `GOOGLE_UNAVAILABLE`.
+
+### Rủi ro đã được chấp nhận (quyết định của user, 02/12/2026)
+
+- **Đăng ký trước bằng email của người khác:** `register`/`verify-email` giữ nguyên hợp đồng; ai đó có thể đăng ký (chưa xác minh) bằng email của người khác. Giảm thiểu: Google login lên tài khoản `PendingVerification` xóa mật khẩu/2FA/token của người đăng ký trước.
+- **Liên kết Google rộng, chưa có hủy liên kết:** email đã Active + Google `email_verified` ⇒ tự liên kết (có mail thông báo cho chủ tài khoản); chưa có endpoint gỡ liên kết.
+- **Bật TOTP cho tài khoản chỉ có Google không cần OTP xác nhận** (không có mật khẩu để xác nhận lại); phiên đăng nhập hiện có là bằng chứng duy nhất.
+- **IP client sau reverse proxy (02/12/2026):** `ReverseProxy:ClientIpHeader` (mặc định rỗng = tắt). Trên Render đặt `CF-Connecting-IP`: Cloudflare từ chối request tự gửi header này (đã thử, 403). Chỉ bật khi container chỉ truy cập được qua proxy đó; bật ở nơi khác thì client giả mạo được IP. Hướng dẫn deploy: `docs/deployment.md`.

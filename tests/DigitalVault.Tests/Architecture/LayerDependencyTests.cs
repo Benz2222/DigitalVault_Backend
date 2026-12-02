@@ -88,4 +88,20 @@ public sealed class LayerDependencyTests
 
         Assert.Empty(violations);
     }
+
+    [Fact]
+    public void Bll_Dtos_DoNotExposeDalTypes()
+    {
+        var violations = new List<string>();
+        foreach (var type in LoadableTypes(Bll).Where(t => t.Namespace?.StartsWith("DigitalVault.BLL.DTOs", StringComparison.Ordinal) == true))
+        {
+            foreach (var p in type.GetProperties(All).Where(p => IsDal(p.PropertyType)))
+                violations.Add($"{type.FullName}.{p.Name}");
+            foreach (var c in type.GetConstructors(All))
+                foreach (var p in c.GetParameters().Where(p => IsDal(p.ParameterType)))
+                    violations.Add($"{type.FullName}.ctor({p.Name})");
+        }
+
+        Assert.Empty(violations);
+    }
 }

@@ -13,8 +13,12 @@
 | `Role` | `Roles` | `ROLES` | 5 role seed: Admin, Owner, Executor, Beneficiary, LegalVerifier |
 | *(bảng nối)* | — | `USER_ROLES` | Map tự động thành `User.Roles` / `Role.Users` |
 | `Authentication` | `Authentications` | `AUTHENTICATIONS` | Mật khẩu hash, đếm sai, khóa tạm |
-| `TwoFactorAuth` | `TwoFactorAuths` | `TWO_FACTOR_AUTHS` | 2FA Email/TOTP |
-| `RefreshToken` | `RefreshTokens` | `REFRESH_TOKENS` | Phiên đăng nhập (lưu `TokenHash`, `FamilyId`, thu hồi theo family) |
+| `TwoFactorAuth` | `TwoFactorAuths` | `TWO_FACTOR_AUTHS` | 2FA Email/TOTP (`SecretEncrypted` AES-GCM, `LastUsedTimeStep` chống replay, `FailedCount`/`LockedUntil` khóa đoán mã; unique một hàng `IsEnabled` mỗi user) |
+| `TwoFactorRecoveryCode` | `TwoFactorRecoveryCodes` | `TWO_FACTOR_RECOVERY_CODES` | Mã khôi phục 2FA dùng một lần (chỉ HMAC), unique `(UserId, CodeHash)` |
+| `LoginChallenge` | `LoginChallenges` | `LOGIN_CHALLENGES` | Bước 2 đăng nhập 2FA: chỉ lưu SHA-256 của challenge id, hạn 5 phút, đếm lần thử, `SecurityStamp` lúc phát |
+| `ExternalLogin` | `ExternalLogins` | `EXTERNAL_LOGINS` | Liên kết Google `(Provider, ProviderSubject)`, unique cả theo `(UserId, Provider)` |
+| `RefreshToken` | `RefreshTokens` | `REFRESH_TOKENS` | Phiên đăng nhập (lưu `TokenHash`, `FamilyId` = session id, `CreatedByIp`, `UserAgent`, `SecurityStamp` nullable, thu hồi theo family; mỗi request kiểm tra family còn token sống) |
+| `OtpChallenge` | `OtpChallenges` | `OTP_CHALLENGES` | Mã OTP một lần (chỉ HMAC của mã; Purpose: EmailVerification, LoginTwoFactor, PasswordReset, BeneficiaryStepUp, AssetSecretStepUp) |
 | `Vault` ⚠️ | `DigitalVaults` | `DIGITAL_VAULTS` | Đổi tên từ `DigitalVault` (trùng namespace); file là `Entities/DigitalVault.cs` |
 | `DigitalAsset` | `DigitalAssets` | `DIGITAL_ASSETS` | Tài sản số trong kho |
 | `AssetDocument` | `AssetDocuments` | `ASSET_DOCUMENTS` | File đính kèm tài sản (Owner upload) |
@@ -47,15 +51,19 @@
 | `TwoFactorAuth` | R/W | Bật/tắt 2FA, kiểm tra khi đăng nhập |
 | `RefreshToken` | W | Cấp, xoay vòng, thu hồi phiên |
 | `AuditLog` | W | Đăng nhập thành công/thất bại, khóa tài khoản |
-| *(thiếu)* | — | OTP challenge, liên kết Google `sub` — xem review S7, S8 |
+| `OtpChallenge` | R/W | OTP xác minh email, quên/đặt mật khẩu, email 2FA (setup/disable/đăng nhập), đặt mật khẩu lần đầu (**đã có** — review S7). Chỉ lưu HMAC của mã |
+| `LoginChallenge` | R/W | Đăng nhập 2 bước (mật khẩu hoặc Google → 202 → `2fa/verify`) |
+| `TwoFactorRecoveryCode` | R/W | Phát 10 mã khi bật 2FA; tiêu thụ khi dùng thay mã 2FA |
+| `ExternalLogin` | R/W | Đăng nhập Google: khớp `(Google, sub)`, tạo liên kết lần đầu (review S8, **đã có**) |
+| `User.SecurityStamp` | R | Đưa vào JWT (`sstamp`), so khớp mỗi request (review S9, **đã có**) |
 
 ### Luồng 2 — Hồ sơ cá nhân & bảo mật tài khoản (Sprint 2)
 | Entity | R/W | Dùng để |
 | --- | --- | --- |
-| `User` | R/W | Xem/sửa họ tên, điện thoại |
-| `Authentication` | W | Đổi mật khẩu |
-| `TwoFactorAuth` | W | Cấu hình 2FA |
-| `RefreshToken` | R/W | Xem/thu hồi phiên đăng nhập |
+| `User` | R/W | Xem/sửa họ tên, điện thoại (**đã có**) |
+| `Authentication` | W | Đổi/đặt mật khẩu (**đã có**) |
+| `TwoFactorAuth`, `TwoFactorRecoveryCode` | W | Bật/tắt 2FA, mã khôi phục, bộ đếm/khóa đoán mã (**đã có**) |
+| `RefreshToken` | R/W | Xem/thu hồi phiên đăng nhập (**đã có**) |
 | `AuditLog` | R/W | Lịch sử hoạt động của chính mình |
 
 ### Luồng 3 — Owner quản lý kho & tài sản (Sprint 3) · OWN-1, OWN-4, OWN-5

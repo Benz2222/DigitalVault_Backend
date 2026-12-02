@@ -54,6 +54,10 @@ public sealed class FoundationModelTests
                 "AUTHENTICATIONS->USERS(UserId)",
                 "TWO_FACTOR_AUTHS->USERS(UserId)",
                 "REFRESH_TOKENS->USERS(UserId)",
+                "OTP_CHALLENGES->USERS(UserId)",
+                "LOGIN_CHALLENGES->USERS(UserId)",
+                "TWO_FACTOR_RECOVERY_CODES->USERS(UserId)",
+                "EXTERNAL_LOGINS->USERS(UserId)",
                 "USER_ROLES->USERS(UserId)",
             }.OrderBy(x => x),
             cascades.OrderBy(x => x));
@@ -80,15 +84,16 @@ public sealed class FoundationModelTests
     private static readonly string[] StampTables =
     [
         "DIGITAL_VAULTS", "DIGITAL_ASSETS", "BENEFICIARY_ASSIGNMENTS", "EXECUTOR_ASSIGNMENTS", "HANDOVER_REQUESTS",
-        "HANDOVER_CASES", "LEGAL_VERIFICATIONS", "AUTHENTICATIONS", "TWO_FACTOR_AUTHS", "PROOF_OF_LIFE", "REFRESH_TOKENS",
+        "HANDOVER_CASES", "LEGAL_VERIFICATIONS", "AUTHENTICATIONS", "TWO_FACTOR_AUTHS", "PROOF_OF_LIFE", "REFRESH_TOKENS", "OTP_CHALLENGES",
+        "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES",
     ];
 
     [Fact]
-    public void M2_ConcurrencyStampExistsOnExactlyTheElevenTables()
+    public void M2_ConcurrencyStampExistsOnExactlyTheFourteenTables()
     {
         var withStamp = Entities.Where(e => typeof(IHasConcurrencyStamp).IsAssignableFrom(e.ClrType)).Select(Table);
         Assert.Equal(StampTables.OrderBy(x => x), withStamp.OrderBy(x => x));
-        Assert.Equal(11, StampTables.Length);
+        Assert.Equal(14, StampTables.Length);
     }
 
     [Fact]
@@ -116,7 +121,8 @@ public sealed class FoundationModelTests
             "USERS", "AUTHENTICATIONS", "TWO_FACTOR_AUTHS", "DIGITAL_VAULTS", "DIGITAL_ASSETS", "BENEFICIARY_ASSIGNMENTS",
             "HANDOVER_DOCUMENTS", "PROOF_OF_LIFE", "CONVERSATIONS",
         ];
-        string[] createdOnly = ["ENCRYPTION_KEYS", "NOTIFICATIONS", "PAYMENT_TRANSACTIONS", "SUBSCRIPTION_PLANS", "REFRESH_TOKENS"];
+        string[] createdOnly = ["ENCRYPTION_KEYS", "NOTIFICATIONS", "PAYMENT_TRANSACTIONS", "SUBSCRIPTION_PLANS", "REFRESH_TOKENS", "OTP_CHALLENGES",
+            "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "EXTERNAL_LOGINS"];
 
         Assert.Equal(
             createdAndUpdated.Concat(createdOnly).OrderBy(x => x),
@@ -205,13 +211,15 @@ public sealed class FoundationModelTests
         new("PROOF_OF_LIFE", "Status", typeof(ProofOfLifeStatus), 20),
         new("TWO_FACTOR_AUTHS", "Method", typeof(TwoFactorMethod), 20),
         new("REFRESH_TOKENS", "RevokedReason", typeof(RefreshTokenRevokedReason), 30),
+        new("OTP_CHALLENGES", "Purpose", typeof(OtpPurpose), 30),
+        new("LOGIN_CHALLENGES", "Method", typeof(TwoFactorMethod), 20),
     ];
 
     private static IProperty EnumProperty(EnumColumn c) =>
         ModelFixture.ByTable(c.Table).GetProperties().Single(p => Col(p) == c.Column);
 
     [Fact]
-    public void M4_SeventeenEnumColumnsAreMapped_AndNoOtherPropertyIsAnEnum()
+    public void M4_NineteenEnumColumnsAreMapped_AndNoOtherPropertyIsAnEnum()
     {
         var actual = Entities
             .SelectMany(e => e.GetProperties().Where(p => (Nullable.GetUnderlyingType(p.ClrType) ?? p.ClrType).IsEnum)
@@ -267,7 +275,10 @@ public sealed class FoundationModelTests
         Assert.Equal(["Active", "Superseded"], Enum.GetNames<HandoverDocumentStatus>());
         Assert.Equal(["Active", "Warning", "Triggered", "Paused"], Enum.GetNames<ProofOfLifeStatus>());
         Assert.Equal(["Email", "Totp"], Enum.GetNames<TwoFactorMethod>());
-        Assert.Equal(["Rotated", "Logout", "ReuseDetected", "PasswordChanged", "AdminRevoked"], Enum.GetNames<RefreshTokenRevokedReason>());
+        Assert.Equal(["Rotated", "Logout", "ReuseDetected", "PasswordChanged", "AdminRevoked", "PasswordReset", "SessionRevoked", "TwoFactorChanged"],
+            Enum.GetNames<RefreshTokenRevokedReason>());
+        Assert.Equal(["EmailVerification", "LoginTwoFactor", "PasswordReset", "BeneficiaryStepUp", "AssetSecretStepUp", "TwoFactorSetup", "TwoFactorDisable", "SetPassword"],
+            Enum.GetNames<OtpPurpose>());
     }
 
     [Fact]

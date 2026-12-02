@@ -57,7 +57,18 @@ public sealed class FoundationUniqueIndexTests : IClassFixture<PostgresFixture>
         var u = await _g.UserAsync();
         await _g.SaveAsync(GraphBuilder.NewTwoFactor(u.UserId, TwoFactorMethod.Email));
         await ConflictAsync(GraphBuilder.NewTwoFactor(u.UserId, TwoFactorMethod.Email));
-        await OkAsync(GraphBuilder.NewTwoFactor(u.UserId, TwoFactorMethod.Totp));
+        var pendingTotp = GraphBuilder.NewTwoFactor(u.UserId, TwoFactorMethod.Totp);
+        pendingTotp.IsEnabled = false; // a different method is allowed while it is not enabled
+        await OkAsync(pendingTotp);
+    }
+
+    [Fact]
+    public async Task I2_TwoFactor_SecondEnabledMethodForSameUser_Conflicts()
+    {
+        var u = await _g.UserAsync();
+        await _g.SaveAsync(GraphBuilder.NewTwoFactor(u.UserId, TwoFactorMethod.Email));
+        await ConflictAsync(GraphBuilder.NewTwoFactor(u.UserId, TwoFactorMethod.Totp));
+        await OkAsync(GraphBuilder.NewTwoFactor((await _g.UserAsync()).UserId, TwoFactorMethod.Totp)); // another user is unaffected
     }
 
     // ---- I3: refresh tokens ----

@@ -37,6 +37,9 @@ services:
       ConnectionStrings__Default: ${API_CONNECTION_STRING:-Host=db;Port=5432;Database=digitalvault;Username=digitalvault;Password=digitalvault_dev}
       # Auto-apply migrations only for the local db. Set API_MIGRATE_ON_STARTUP=false in .env when using Supabase.
       Database__MigrateOnStartup: ${API_MIGRATE_ON_STARTUP:-true}
+      # Development mail fallback (no SMTP): the container user is non-root, so write to /tmp, not under /app.
+      # Read the verification code with: docker compose exec api sh -c "cat /tmp/digitalvault-mail/*"
+      Email__DropDirectory: /tmp/digitalvault-mail
     ports:
       - "${API_PORT:-8080}:8080"
 

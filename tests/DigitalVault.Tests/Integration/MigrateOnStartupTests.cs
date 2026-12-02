@@ -39,6 +39,12 @@ public sealed class MigrateOnStartupTests : IAsyncLifetime
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Production");
+            // Required auth settings outside Development (keys, SMTP); unrelated to what these tests check.
+            foreach (var setting in TestInfrastructure.AuthApiFactory.Defaults().Where(s => s.Key != "Database:MigrateOnStartup"))
+            {
+                builder.UseSetting(setting.Key, setting.Value);
+            }
+
             builder.UseSetting("ConnectionStrings:Default", connectionString);
             if (migrate is not null) builder.UseSetting("Database:MigrateOnStartup", migrate);
         }
