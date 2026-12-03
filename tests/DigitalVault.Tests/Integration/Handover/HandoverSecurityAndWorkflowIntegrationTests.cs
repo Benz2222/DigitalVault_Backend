@@ -293,10 +293,10 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         var (_, verifierToken) = await SeedAndLoginAsync("Ver", "ver", RoleNames.LegalVerifier);
         var (ben, _) = await SeedAndLoginAsync("Ben", "ben", RoleNames.Beneficiary);
 
-        var (vaultId, assignmentId, caseId, _, _) = await SetupPendingLegalCaseAsync(owner, ownerToken, executor, executorToken, ben);
-
-        // Seed ProofOfLife row via Owner confirm so halt resets it to Active
+        // Seed ProofOfLife row via Owner confirm BEFORE opening a handover case (confirming while a handover is open returns 409 HANDOVER_IN_PROGRESS)
         Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync("/api/v1/owner/proof-of-life/confirm", null, ownerToken)).StatusCode);
+
+        var (vaultId, assignmentId, caseId, _, _) = await SetupPendingLegalCaseAsync(owner, ownerToken, executor, executorToken, ben);
 
         // Request step-up OTP
         var stepUpResp = await PostJsonAsync("/api/v1/owner/step-up/request", null, ownerToken);
