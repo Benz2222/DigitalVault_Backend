@@ -3,6 +3,8 @@ using DigitalVault.BLL.Configuration;
 using DigitalVault.BLL.Integrations;
 using DigitalVault.BLL.Security;
 using DigitalVault.BLL.Services.Auth;
+using DigitalVault.BLL.Services.Owner;
+using DigitalVault.BLL.Services.Vaults;
 using Microsoft.Extensions.Options;
 using DigitalVault.BLL.Interfaces;
 using DigitalVault.BLL.Services.Common;
@@ -56,6 +58,18 @@ public static class DependencyInjection
         services.AddScoped<IAccountService, AccountService>();
         services.AddScoped<ITwoFactorService, TwoFactorService>();
         services.AddScoped<ITokenValidationService, TokenValidationService>();
+
+        services.AddSingleton<AssetSecretProtector>();
+        services.AddScoped<AssetKeyProvider>();
+        services.AddScoped<VaultChangeGuard>();
+        services.AddScoped<IDocumentService, DocumentService>();
+        services.AddScoped<BeneficiaryAllocator>();
+        services.AddScoped<IVaultService, VaultService>();
+        services.AddScoped<IAssetService, AssetService>();
+        services.AddScoped<IAllocationService, AllocationService>();
+        services.AddScoped<IProofOfLifeService, ProofOfLifeService>();
+        services.AddScoped<IActivityService, ActivityService>();
+        services.AddScoped<IOwnerHandoverService, OwnerHandoverService>();
 
         return services;
     }

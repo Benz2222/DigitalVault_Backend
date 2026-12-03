@@ -122,7 +122,7 @@ public sealed class FoundationModelTests
             "HANDOVER_DOCUMENTS", "PROOF_OF_LIFE", "CONVERSATIONS",
         ];
         string[] createdOnly = ["ENCRYPTION_KEYS", "NOTIFICATIONS", "PAYMENT_TRANSACTIONS", "SUBSCRIPTION_PLANS", "REFRESH_TOKENS", "OTP_CHALLENGES",
-            "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "EXTERNAL_LOGINS"];
+            "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "EXTERNAL_LOGINS", "STORED_FILES"];
 
         Assert.Equal(
             createdAndUpdated.Concat(createdOnly).OrderBy(x => x),
@@ -131,8 +131,8 @@ public sealed class FoundationModelTests
             createdAndUpdated.OrderBy(x => x),
             Entities.Where(e => typeof(IHasUpdatedAt).IsAssignableFrom(e.ClrType)).Select(Table).OrderBy(x => x));
         Assert.Equal(
-            ["AUDIT_LOGS"],
-            Entities.Where(e => typeof(IAppendOnly).IsAssignableFrom(e.ClrType)).Select(Table));
+            ["AUDIT_LOGS", "STORED_FILES"],
+            Entities.Where(e => typeof(IAppendOnly).IsAssignableFrom(e.ClrType)).Select(Table).OrderBy(x => x));
     }
 
     // ---------------- M3 no DB defaults ----------------

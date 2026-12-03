@@ -31,6 +31,24 @@ public static class AuditActions
     public const string GoogleLinked = "Auth.GoogleLinked";
     public const string PendingAccountCleared = "Auth.PendingAccountCleared";
     public const string ProfileUpdated = "User.ProfileUpdated";
+
+    public const string VaultCreated = "Vault.Created";
+    public const string VaultUpdated = "Vault.Updated";
+    public const string VaultDeleted = "Vault.Deleted";
+    public const string AssetCreated = "Asset.Created";
+    public const string AssetUpdated = "Asset.Updated";
+    public const string AssetDeleted = "Asset.Deleted";
+    public const string AssetSecretViewed = "Asset.SecretViewed";
+    public const string AllocationCreated = "Allocation.Created";
+    public const string AllocationUpdated = "Allocation.Updated";
+    public const string AllocationRevoked = "Allocation.Revoked";
+    public const string DocumentUploaded = "AssetDocument.Uploaded";
+    public const string DocumentDownloaded = "AssetDocument.Downloaded";
+    public const string DocumentDeleted = "AssetDocument.Removed";
+    public const string VaultInstructionsUpdated = "Vault.InstructionsUpdated";
+    public const string AssetInstructionsUpdated = "Asset.InstructionsUpdated";
+    public const string ProofOfLifeConfirmed = "ProofOfLife.Confirmed";
+    public const string ProofOfLifeSettingsUpdated = "ProofOfLife.SettingsUpdated";
 }
 
 public sealed class AuditService : IAuditService
@@ -44,12 +62,12 @@ public sealed class AuditService : IAuditService
         _currentUser = currentUser;
     }
 
-    public void Record(string action, int? userId, bool success, int? entityId = null)
+    public void Record(string action, int? userId, bool success, int? entityId = null, string? entityType = null)
         => _repository.Add(new AuditLog
         {
             UserId = userId,
             Action = action,
-            EntityType = entityId is null ? null : "User",
+            EntityType = entityId is null ? null : entityType ?? "User",
             EntityId = entityId,
             Ipaddress = Truncate(_currentUser.IpAddress, 45),
             Result = success ? "Success" : "Failure",
