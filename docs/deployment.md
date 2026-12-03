@@ -47,6 +47,7 @@ Biến môi trường:
 | `Smtp__UserName` | SMTP login của Brevo |
 | `Smtp__Password` | **Secret.** SMTP key |
 | `Smtp__FromAddress` | Địa chỉ đã xác minh ở Brevo |
+| `Swagger__Enabled` | `true` — bật Swagger UI (`/swagger`) để team/FE test; đặt `false` hoặc bỏ khi không cần |
 
 Không đặt `Database__MigrateOnStartup`.
 
