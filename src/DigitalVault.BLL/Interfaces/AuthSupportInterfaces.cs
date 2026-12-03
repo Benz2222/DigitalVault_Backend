@@ -17,6 +17,13 @@ public interface IAuditService
     /// <param name="success">Outcome stored as Success/Failure.</param>
     /// <param name="entityId">User id the action applies to, when relevant.</param>
     void Record(string action, int? userId, bool success, int? entityId = null);
+
+    /// <param name="action">Stable action name such as <c>Handover.Opened</c>.</param>
+    /// <param name="userId">Actor (may be null when the system/unknown).</param>
+    /// <param name="result">Outcome stored as Success, Failure, or Denied.</param>
+    /// <param name="entityType">Target entity type (e.g. Vault, HandoverRequest).</param>
+    /// <param name="entityId">Target entity id.</param>
+    void Record(string action, int? userId, string result, string? entityType, int? entityId);
 }
 
 public enum PasswordCheck

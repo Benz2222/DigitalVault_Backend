@@ -44,6 +44,13 @@ public static class DependencyInjection
         services.AddScoped<ILoginChallengeRepository, LoginChallengeRepository>();
         services.AddScoped<ITwoFactorRepository, TwoFactorRepository>();
         services.AddScoped<IExternalLoginRepository, ExternalLoginRepository>();
+        services.AddScoped<IVaultRepository, VaultRepository>();
+        services.AddScoped<IExecutorAssignmentRepository, ExecutorAssignmentRepository>();
+        services.AddScoped<IHandoverRequestRepository, HandoverRequestRepository>();
+        services.AddScoped<IConversationRepository, ConversationRepository>();
+        services.AddScoped<ILegalVerificationRepository, LegalVerificationRepository>();
+        services.AddScoped<IProofOfLifeRepository, ProofOfLifeRepository>();
+        services.AddScoped<INotificationRepository, NotificationRepository>();
         return services;
     }
 }

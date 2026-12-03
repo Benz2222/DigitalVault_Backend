@@ -36,6 +36,9 @@ public static class ServiceCollectionExtensions
         services.AddOptions<CorsSettings>().BindConfiguration(CorsSettings.SectionName).ValidateOnStart();
         services.AddOptions<RateLimitSettings>().BindConfiguration(RateLimitSettings.SectionName).ValidateOnStart();
         services.AddOptions<ReverseProxySettings>().BindConfiguration(ReverseProxySettings.SectionName).ValidateOnStart();
+        services.AddOptions<StorageOptions>().BindConfiguration(StorageOptions.SectionName).ValidateOnStart();
+        services.AddOptions<HandoverOptions>().BindConfiguration(HandoverOptions.SectionName).ValidateOnStart();
+        services.AddOptions<ProofOfLifeOptions>().BindConfiguration(ProofOfLifeOptions.SectionName).ValidateOnStart();
 
         services.AddSingleton<IValidateOptions<ReverseProxySettings>, ReverseProxySettingsValidator>();
         services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>();
@@ -45,12 +48,16 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<EncryptionOptions>, EncryptionOptionsValidator>();
         services.AddSingleton<IValidateOptions<CorsSettings>, CorsSettingsValidator>();
         services.AddSingleton<IValidateOptions<RateLimitSettings>, RateLimitSettingsValidator>();
+        services.AddSingleton<IValidateOptions<StorageOptions>, StorageOptionsValidator>();
+        services.AddSingleton<IValidateOptions<HandoverOptions>, HandoverOptionsValidator>();
+        services.AddSingleton<IValidateOptions<ProofOfLifeOptions>, ProofOfLifeOptionsValidator>();
 
         services.AddSingleton<DevelopmentDefaults>();
         services.AddSingleton<IPostConfigureOptions<JwtOptions>>(sp => sp.GetRequiredService<DevelopmentDefaults>());
         services.AddSingleton<IPostConfigureOptions<OtpOptions>>(sp => sp.GetRequiredService<DevelopmentDefaults>());
         services.AddSingleton<IPostConfigureOptions<EmailOptions>>(sp => sp.GetRequiredService<DevelopmentDefaults>());
         services.AddSingleton<IPostConfigureOptions<EncryptionOptions>>(sp => sp.GetRequiredService<DevelopmentDefaults>());
+        services.AddSingleton<IPostConfigureOptions<StorageOptions>>(sp => sp.GetRequiredService<DevelopmentDefaults>());
         return services;
     }
 
@@ -103,6 +110,7 @@ public static class ServiceCollectionExtensions
             AddIpPolicy(limiter, "auth", settings.Value.Auth);
             AddIpPolicy(limiter, "otp", settings.Value.Otp);
             AddUserPolicy(limiter, "sensitive", settings.Value.Sensitive);
+            AddUserPolicy(limiter, "upload", settings.Value.Upload);
             limiter.OnRejected = async (context, ct) =>
             {
                 if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
@@ -133,6 +141,13 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddEmailDispatch(this IServiceCollection services)
     {
         services.AddHostedService<EmailDispatchJob>();
+        return services;
+    }
+
+    public static IServiceCollection AddHandoverBackgroundJobs(this IServiceCollection services)
+    {
+        services.AddHostedService<ProofOfLifeJob>();
+        services.AddHostedService<HandoverTimeoutJob>();
         return services;
     }
 

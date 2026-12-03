@@ -131,6 +131,21 @@ public partial class AppDbContext
             audit.Timestamp = now;
         }
 
+        if (entry.Entity is HandoverStatusHistory history && history.OccurredAt == default)
+        {
+            history.OccurredAt = now;
+        }
+
+        if (entry.Entity is DigitalSignature signature && signature.SignedAt == default)
+        {
+            signature.SignedAt = now;
+        }
+
+        if (entry.Entity is BeneficiaryReceipt receipt && receipt.ConfirmedAt == default)
+        {
+            receipt.ConfirmedAt = now;
+        }
+
         foreach (var property in entry.Properties)
         {
             var metadata = property.Metadata;

@@ -43,6 +43,8 @@ public partial class AppDbContext : DbContext
 
     public virtual DbSet<HandoverRequest> HandoverRequests { get; set; }
 
+    public virtual DbSet<HandoverStatusHistory> HandoverStatusHistories { get; set; }
+
     public virtual DbSet<LegalVerification> LegalVerifications { get; set; }
 
     public virtual DbSet<Message> Messages { get; set; }
@@ -58,6 +60,8 @@ public partial class AppDbContext : DbContext
     public virtual DbSet<RefreshToken> RefreshTokens { get; set; }
 
     public virtual DbSet<Role> Roles { get; set; }
+
+    public virtual DbSet<SigningKey> SigningKeys { get; set; }
 
     public virtual DbSet<SubscriptionPlan> SubscriptionPlans { get; set; }
 
@@ -194,15 +198,14 @@ public partial class AppDbContext : DbContext
         {
             entity.HasKey(e => e.ReceiptId);
 
-            entity.ToTable("BENEFICIARY_RECEIPTS");
+            entity.ToTable("BENEFICIARY_RECEIPTS", t =>
+                t.HasCheckConstraint("CK_BENEFICIARY_RECEIPTS_Status", sql.InEnum<BeneficiaryReceiptStatus>(nameof(BeneficiaryReceipt.Status))));
 
             entity.HasIndex(e => e.BeneficiaryId, "IX_BENEFICIARY_RECEIPTS_BeneficiaryId");
 
             entity.HasIndex(e => e.HandoverId, "UQ_BENEFICIARY_RECEIPTS_HandoverId").IsUnique();
 
-            entity.Property(e => e.Status)
-                .HasMaxLength(20)
-                .IsUnicode(false);
+            AsString(entity.Property(e => e.Status), 20);
 
             entity.HasOne(d => d.Beneficiary).WithMany(p => p.BeneficiaryReceipts)
                 .HasForeignKey(d => d.BeneficiaryId)
@@ -217,14 +220,15 @@ public partial class AppDbContext : DbContext
 
         modelBuilder.Entity<Conversation>(entity =>
         {
-            entity.ToTable("CONVERSATIONS");
+            entity.ToTable("CONVERSATIONS", t =>
+                t.HasCheckConstraint("CK_CONVERSATIONS_Type", sql.InEnum<ConversationType>(nameof(Conversation.Type))));
 
-            entity.HasIndex(e => e.RequestId, "IX_CONVERSATIONS_RequestId");
+            entity.HasIndex(e => e.RequestId, "UQ_CONVERSATIONS_RequestId")
+                .IsUnique()
+                .HasFilter(sql.IsNotNull(nameof(Conversation.RequestId)));
 
             entity.Property(e => e.Title).HasMaxLength(100);
-            entity.Property(e => e.Type)
-                .HasMaxLength(20)
-                .IsUnicode(false);
+            AsString(entity.Property(e => e.Type), 20);
 
             entity.HasOne(d => d.Request).WithMany(p => p.Conversations)
                 .HasForeignKey(d => d.RequestId)
@@ -258,20 +262,35 @@ public partial class AppDbContext : DbContext
         {
             entity.HasKey(e => e.SignatureId);
 
-            entity.ToTable("DIGITAL_SIGNATURES");
+            entity.ToTable("DIGITAL_SIGNATURES", t =>
+            {
+                t.HasCheckConstraint("CK_DIGITAL_SIGNATURES_Status", sql.InEnum<DigitalSignatureStatus>(nameof(DigitalSignature.Status)));
+                t.HasCheckConstraint("CK_DIGITAL_SIGNATURES_Algorithm", sql.InEnum<SigningAlgorithm>(nameof(DigitalSignature.Algorithm)));
+            });
 
             entity.HasIndex(e => e.SignerId, "IX_DIGITAL_SIGNATURES_SignerId");
 
+            entity.HasIndex(e => e.SigningKeyId, "IX_DIGITAL_SIGNATURES_SigningKeyId");
+
             entity.HasIndex(e => e.VerificationId, "IX_DIGITAL_SIGNATURES_VerificationId");
 
-            entity.Property(e => e.Status)
-                .HasMaxLength(20)
-                .IsUnicode(false);
+            entity.HasIndex(e => e.VerificationId, "UQ_DIGITAL_SIGNATURES_VerificationId_Valid")
+                .IsUnique()
+                .HasFilter(sql.Eq(nameof(DigitalSignature.Status), nameof(DigitalSignatureStatus.Valid)));
+
+            AsString(entity.Property(e => e.Algorithm), 30);
+            entity.Property(e => e.SignedContentHash).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+            AsString(entity.Property(e => e.Status), 20);
 
             entity.HasOne(d => d.Signer).WithMany(p => p.DigitalSignatures)
                 .HasForeignKey(d => d.SignerId)
                 .OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_Signatures_Users");
+
+            entity.HasOne(d => d.SigningKey).WithMany(p => p.DigitalSignatures)
+                .HasForeignKey(d => d.SigningKeyId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_Signatures_SigningKeys");
 
             entity.HasOne(d => d.Verification).WithMany(p => p.DigitalSignatures)
                 .HasForeignKey(d => d.VerificationId)
@@ -338,9 +357,11 @@ public partial class AppDbContext : DbContext
                             sql.IsNull(nameof(ExecutorAssignment.CandidatePoolSize)))));
             });
 
-            entity.HasIndex(e => e.ExecutorId, "IX_EXECUTOR_ASSIGNMENTS_ExecutorId");
+            entity.HasIndex(e => new { e.ExecutorId, e.Status }, "IX_EXECUTOR_ASSIGNMENTS_ExecutorId_Status");
 
-            entity.HasIndex(e => e.VaultId, "IX_EXECUTOR_ASSIGNMENTS_VaultId");
+            entity.HasIndex(e => new { e.VaultId, e.ExecutorId }, "IX_EXECUTOR_ASSIGNMENTS_VaultId_ExecutorId");
+
+            entity.HasIndex(e => new { e.Status, e.AcceptDeadline }, "IX_EXECUTOR_ASSIGNMENTS_Status_AcceptDeadline");
 
             entity.HasIndex(e => e.AssignedByUserId, "IX_EXECUTOR_ASSIGNMENTS_AssignedByUserId");
 
@@ -376,11 +397,12 @@ public partial class AppDbContext : DbContext
             entity.ToTable("HANDOVER_CASES", t =>
                 t.HasCheckConstraint("CK_HANDOVER_CASES_Status", sql.InEnum<HandoverCaseStatus>(nameof(HandoverCase.Status))));
 
-            entity.HasIndex(e => e.AssignmentId, "IX_HANDOVER_CASES_AssignmentId");
+            entity.HasIndex(e => new { e.AssignmentId, e.Status }, "IX_HANDOVER_CASES_AssignmentId_Status");
 
             entity.HasIndex(e => new { e.RequestId, e.AssignmentId }, "UQ_HANDOVER_CASES_RequestId_AssignmentId").IsUnique();
 
             AsString(entity.Property(e => e.Status), 20);
+            entity.Property(e => e.RevokedReason).HasMaxLength(1000);
             ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
 
             entity.HasOne(d => d.Assignment).WithMany(p => p.HandoverCases)
@@ -405,6 +427,8 @@ public partial class AppDbContext : DbContext
             });
 
             entity.HasIndex(e => e.RequestId, "IX_HANDOVER_DOCUMENTS_RequestId");
+
+            entity.HasIndex(e => new { e.RequestId, e.DocumentType, e.Status }, "IX_HANDOVER_DOCUMENTS_Request_Type_Status");
 
             entity.HasIndex(e => e.UploadedBy, "IX_HANDOVER_DOCUMENTS_UploadedBy");
 
@@ -444,16 +468,27 @@ public partial class AppDbContext : DbContext
                 t.HasCheckConstraint("CK_HANDOVER_REQUESTS_RequestType", sql.InEnum<HandoverRequestType>(nameof(HandoverRequest.RequestType)));
             });
 
-            entity.HasIndex(e => e.ExecutorId, "IX_HANDOVER_REQUESTS_ExecutorId");
+            entity.HasIndex(e => e.CaseNumber, "UQ_HANDOVER_REQUESTS_CaseNumber").IsUnique();
 
-            entity.HasIndex(e => e.VaultId, "IX_HANDOVER_REQUESTS_VaultId");
+            entity.HasIndex(e => new { e.ExecutorId, e.Status }, "IX_HANDOVER_REQUESTS_ExecutorId_Status");
+
+            entity.HasIndex(e => new { e.VaultId, e.Status }, "IX_HANDOVER_REQUESTS_VaultId_Status");
+
+            entity.HasIndex(e => new { e.Status, e.ExecutorAcceptDeadline }, "IX_HANDOVER_REQUESTS_Status_AcceptDeadline");
+
+            entity.HasIndex(e => e.OpenedByUserId, "IX_HANDOVER_REQUESTS_OpenedByUserId");
+
+            entity.HasIndex(e => e.CancelledByUserId, "IX_HANDOVER_REQUESTS_CancelledByUserId");
 
             entity.HasIndex(e => e.VaultId, "UQ_HANDOVER_REQUESTS_VaultId_Open")
                 .IsUnique()
                 .HasFilter(sql.In(nameof(HandoverRequest.Status), StatusSets.OpenHandoverRequest));
 
+            entity.Property(e => e.CaseNumber).HasMaxLength(32).IsUnicode(false);
             AsString(entity.Property(e => e.RequestType), 20);
             AsString(entity.Property(e => e.Status), 20);
+            entity.Property(e => e.DeclineReason).HasMaxLength(1000);
+            entity.Property(e => e.CancelReason).HasMaxLength(1000);
             ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
 
             entity.HasOne(d => d.Executor).WithMany(p => p.HandoverRequests)
@@ -461,10 +496,51 @@ public partial class AppDbContext : DbContext
                 .OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_HandoverReq_Users");
 
+            entity.HasOne(d => d.OpenedByUser).WithMany()
+                .HasForeignKey(d => d.OpenedByUserId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_HandoverReq_OpenedBy");
+
+            entity.HasOne(d => d.CancelledByUser).WithMany()
+                .HasForeignKey(d => d.CancelledByUserId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_HandoverReq_CancelledBy");
+
             entity.HasOne(d => d.Vault).WithMany(p => p.HandoverRequests)
                 .HasForeignKey(d => d.VaultId)
                 .OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_HandoverReq_Vaults");
+        });
+
+        modelBuilder.Entity<HandoverStatusHistory>(entity =>
+        {
+            entity.HasKey(e => e.HistoryId);
+
+            entity.ToTable("HANDOVER_STATUS_HISTORY", t =>
+            {
+                t.HasCheckConstraint("CK_HANDOVER_STATUS_HISTORY_FromStatus", sql.InEnum<HandoverRequestStatus>(nameof(HandoverStatusHistory.FromStatus)));
+                t.HasCheckConstraint("CK_HANDOVER_STATUS_HISTORY_ToStatus", sql.InEnum<HandoverRequestStatus>(nameof(HandoverStatusHistory.ToStatus)));
+            });
+
+            entity.HasIndex(e => new { e.RequestId, e.OccurredAt }, "IX_HANDOVER_STATUS_HISTORY_RequestId_OccurredAt");
+
+            entity.HasIndex(e => e.ActorUserId, "IX_HANDOVER_STATUS_HISTORY_ActorUserId");
+
+            AsString(entity.Property(e => e.FromStatus), 20);
+            AsString(entity.Property(e => e.ToStatus), 20);
+            entity.Property(e => e.Action).HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.ActorRole).HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.Reason).HasMaxLength(1000);
+
+            entity.HasOne(d => d.Request).WithMany(p => p.StatusHistories)
+                .HasForeignKey(d => d.RequestId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_HandoverHist_Requests");
+
+            entity.HasOne(d => d.ActorUser).WithMany()
+                .HasForeignKey(d => d.ActorUserId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_HandoverHist_ActorUsers");
         });
 
         modelBuilder.Entity<LegalVerification>(entity =>
@@ -472,14 +548,43 @@ public partial class AppDbContext : DbContext
             entity.HasKey(e => e.VerificationId);
 
             entity.ToTable("LEGAL_VERIFICATIONS", t =>
-                t.HasCheckConstraint("CK_LEGAL_VERIFICATIONS_Status", sql.InEnum<LegalVerificationStatus>(nameof(LegalVerification.Status))));
+            {
+                t.HasCheckConstraint("CK_LEGAL_VERIFICATIONS_Status", sql.InEnum<LegalVerificationStatus>(nameof(LegalVerification.Status)));
+                t.HasCheckConstraint("CK_LEGAL_VERIFICATIONS_AssignmentMethod", sql.InEnum<VerifierAssignmentMethod>(nameof(LegalVerification.AssignmentMethod)));
+                t.HasCheckConstraint("CK_LEGAL_VERIFICATIONS_Round", sql.Gte(nameof(LegalVerification.Round), 1));
+                t.HasCheckConstraint(
+                    "CK_LEGAL_VERIFICATIONS_CandidatePoolSize",
+                    SqlDialect.Or(
+                        SqlDialect.And(
+                            sql.Eq(nameof(LegalVerification.AssignmentMethod), nameof(VerifierAssignmentMethod.SystemRandom)),
+                            sql.IsNotNull(nameof(LegalVerification.CandidatePoolSize)),
+                            sql.Gte(nameof(LegalVerification.CandidatePoolSize), 1)),
+                        SqlDialect.And(
+                            sql.NotEq(nameof(LegalVerification.AssignmentMethod), nameof(VerifierAssignmentMethod.SystemRandom)),
+                            sql.IsNull(nameof(LegalVerification.CandidatePoolSize)))));
+            });
 
             entity.HasIndex(e => e.RequestId, "IX_LEGAL_VERIFICATIONS_RequestId");
 
-            entity.HasIndex(e => e.VerifierId, "IX_LEGAL_VERIFICATIONS_VerifierId");
+            entity.HasIndex(e => new { e.VerifierId, e.Status }, "IX_LEGAL_VERIFICATIONS_VerifierId_Status");
+
+            entity.HasIndex(e => e.AssignedByUserId, "IX_LEGAL_VERIFICATIONS_AssignedByUserId");
+
+            entity.HasIndex(e => new { e.RequestId, e.Round }, "UQ_LEGAL_VERIFICATIONS_RequestId_Round").IsUnique();
+
+            entity.HasIndex(e => e.RequestId, "UQ_LEGAL_VERIFICATIONS_RequestId_Pending")
+                .IsUnique()
+                .HasFilter(sql.Eq(nameof(LegalVerification.Status), nameof(LegalVerificationStatus.Pending)));
 
             AsString(entity.Property(e => e.Status), 20);
+            AsString(entity.Property(e => e.AssignmentMethod), 30);
+            entity.Property(e => e.SubmissionNote).HasMaxLength(1000);
             ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
+
+            entity.HasOne(d => d.AssignedByUser).WithMany()
+                .HasForeignKey(d => d.AssignedByUserId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_LegalVerif_AssignedBy");
 
             entity.HasOne(d => d.Request).WithMany(p => p.LegalVerifications)
                 .HasForeignKey(d => d.RequestId)
@@ -494,20 +599,36 @@ public partial class AppDbContext : DbContext
 
         modelBuilder.Entity<Message>(entity =>
         {
-            entity.ToTable("MESSAGES");
+            entity.ToTable("MESSAGES", t =>
+            {
+                t.HasCheckConstraint("CK_MESSAGES_MessageType", sql.InEnum<MessageType>(nameof(Message.MessageType)));
+                t.HasCheckConstraint(
+                    "CK_MESSAGES_ContentOrDocument",
+                    SqlDialect.Or(
+                        sql.IsNotNull(nameof(Message.Content)),
+                        sql.IsNotNull(nameof(Message.HandoverDocumentId))));
+            });
 
-            entity.HasIndex(e => e.ConversationId, "IX_MESSAGES_ConversationId");
+            entity.HasIndex(e => new { e.ConversationId, e.SentAt }, "IX_MESSAGES_ConversationId_SentAt")
+                .IsDescending(false, true);
+
+            entity.HasIndex(e => e.HandoverDocumentId, "IX_MESSAGES_HandoverDocumentId")
+                .HasFilter(sql.IsNotNull(nameof(Message.HandoverDocumentId)));
 
             entity.HasIndex(e => e.SenderId, "IX_MESSAGES_SenderId");
 
-            entity.Property(e => e.MessageType)
-                .HasMaxLength(20)
-                .IsUnicode(false);
+            entity.Property(e => e.Content).HasMaxLength(4000);
+            AsString(entity.Property(e => e.MessageType), 20);
 
             entity.HasOne(d => d.Conversation).WithMany(p => p.Messages)
                 .HasForeignKey(d => d.ConversationId)
                 .OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_Messages_Conversations");
+
+            entity.HasOne(d => d.HandoverDocument).WithMany(p => p.Messages)
+                .HasForeignKey(d => d.HandoverDocumentId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_Messages_HandoverDocuments");
 
             entity.HasOne(d => d.Sender).WithMany(p => p.Messages)
                 .HasForeignKey(d => d.SenderId)
@@ -519,19 +640,15 @@ public partial class AppDbContext : DbContext
         {
             entity.ToTable("NOTIFICATIONS");
 
-            entity.HasIndex(e => e.HandoverId, "IX_NOTIFICATIONS_HandoverId");
+            entity.HasIndex(e => new { e.UserId, e.IsRead, e.CreatedAt }, "IX_NOTIFICATIONS_UserId_IsRead_CreatedAt");
 
-            entity.HasIndex(e => e.UserId, "IX_NOTIFICATIONS_UserId");
-
+            entity.Property(e => e.RelatedEntityType)
+                .HasMaxLength(50)
+                .IsUnicode(false);
             entity.Property(e => e.Title).HasMaxLength(150);
             entity.Property(e => e.Type)
                 .HasMaxLength(50)
                 .IsUnicode(false);
-
-            entity.HasOne(d => d.Handover).WithMany(p => p.Notifications)
-                .HasForeignKey(d => d.HandoverId)
-                .OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_Notif_HandoverCases");
 
             entity.HasOne(d => d.User).WithMany(p => p.Notifications)
                 .HasForeignKey(d => d.UserId)
@@ -579,6 +696,8 @@ public partial class AppDbContext : DbContext
                 t.HasCheckConstraint("CK_PROOF_OF_LIFE_Status", sql.InEnum<ProofOfLifeStatus>(nameof(ProofOfLife.Status))));
 
             entity.HasIndex(e => e.UserId, "UQ_PROOF_OF_LIFE_UserId").IsUnique();
+
+            entity.HasIndex(e => new { e.Status, e.NextPingDue }, "IX_PROOF_OF_LIFE_Status_NextPingDue");
 
             AsString(entity.Property(e => e.Status), 20);
             ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
@@ -728,6 +847,37 @@ public partial class AppDbContext : DbContext
                 new Role { RoleId = 3, RoleName = "Executor" },
                 new Role { RoleId = 4, RoleName = "Beneficiary" },
                 new Role { RoleId = 5, RoleName = "LegalVerifier" });
+        });
+
+        modelBuilder.Entity<SigningKey>(entity =>
+        {
+            entity.HasKey(e => e.SigningKeyId);
+
+            entity.ToTable("SIGNING_KEYS", t =>
+            {
+                t.HasCheckConstraint("CK_SIGNING_KEYS_Algorithm", sql.InEnum<SigningAlgorithm>(nameof(SigningKey.Algorithm)));
+                t.HasCheckConstraint("CK_SIGNING_KEYS_Status", sql.InEnum<SigningKeyStatus>(nameof(SigningKey.Status)));
+                t.HasCheckConstraint("CK_SIGNING_KEYS_KeyVersion", sql.Gte(nameof(SigningKey.KeyVersion), 1));
+            });
+
+            entity.HasIndex(e => new { e.UserId, e.KeyVersion }, "UQ_SIGNING_KEYS_UserId_KeyVersion").IsUnique();
+
+            entity.HasIndex(e => e.UserId, "UQ_SIGNING_KEYS_UserId_Active")
+                .IsUnique()
+                .HasFilter(sql.Eq(nameof(SigningKey.Status), nameof(SigningKeyStatus.Active)));
+
+            entity.HasIndex(e => e.PublicKeyFingerprint, "UQ_SIGNING_KEYS_PublicKeyFingerprint").IsUnique();
+
+            AsString(entity.Property(e => e.Algorithm), 30);
+            AsString(entity.Property(e => e.Status), 20);
+            entity.Property(e => e.PublicKeyPem).HasMaxLength(4000).IsUnicode(false);
+            entity.Property(e => e.PublicKeyFingerprint).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+            ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
+
+            entity.HasOne(d => d.User).WithMany(p => p.SigningKeys)
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_SigningKeys_Users");
         });
 
         modelBuilder.Entity<SubscriptionPlan>(entity =>

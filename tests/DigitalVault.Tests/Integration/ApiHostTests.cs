@@ -29,6 +29,7 @@ public sealed class ApiHostTests
                 {
                     ["ConnectionStrings:Default"] = connectionString,
                     ["Database:MigrateOnStartup"] = "false",
+                    ["Database:SeedDevData"] = "false",
                 }));
     }
 
@@ -106,6 +107,7 @@ public sealed class ApiHostTests
                 {
                     ["ConnectionStrings:Default"] = connectionString,
                     ["Database:MigrateOnStartup"] = "false",
+                    ["Database:SeedDevData"] = "false",
                 }));
     }
 

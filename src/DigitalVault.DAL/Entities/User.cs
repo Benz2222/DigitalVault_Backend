@@ -55,6 +55,8 @@ public partial class User : IHasCreatedAt, IHasUpdatedAt
 
     public virtual ICollection<RefreshToken> RefreshTokens { get; set; } = new List<RefreshToken>();
 
+    public virtual ICollection<SigningKey> SigningKeys { get; set; } = new List<SigningKey>();
+
     public virtual ICollection<TwoFactorAuth> TwoFactorAuths { get; set; } = new List<TwoFactorAuth>();
 
     public virtual ICollection<UserSubscription> UserSubscriptions { get; set; } = new List<UserSubscription>();

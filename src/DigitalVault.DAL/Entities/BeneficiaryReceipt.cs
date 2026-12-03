@@ -1,9 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
+using DigitalVault.DAL.Enums;
 
 namespace DigitalVault.DAL.Entities;
 
-public partial class BeneficiaryReceipt
+public partial class BeneficiaryReceipt : IAppendOnly
 {
     public int ReceiptId { get; set; }
 
@@ -11,7 +12,7 @@ public partial class BeneficiaryReceipt
 
     public int BeneficiaryId { get; set; }
 
-    public string Status { get; set; } = null!;
+    public BeneficiaryReceiptStatus Status { get; set; }
 
     public string? ConfirmationNote { get; set; }
 

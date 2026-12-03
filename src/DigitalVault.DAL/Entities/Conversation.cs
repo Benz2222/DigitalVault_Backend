@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DigitalVault.DAL.Enums;
 
 namespace DigitalVault.DAL.Entities;
 
@@ -11,7 +12,7 @@ public partial class Conversation : IHasCreatedAt, IHasUpdatedAt
 
     public string? Title { get; set; }
 
-    public string Type { get; set; } = null!;
+    public ConversationType Type { get; set; }
 
     public DateTime CreatedAt { get; set; }
 
