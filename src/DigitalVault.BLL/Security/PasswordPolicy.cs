@@ -13,6 +13,10 @@ public static class PasswordPolicy
 
     public static string LengthMessage => $"Password must be {MinLength}-{MaxLength} characters long.";
 
+    /// <summary>OpenAPI description of a NEW password field.</summary>
+    public const string NewPasswordDescription =
+        "New password (length limits: see minLength/maxLength). Must contain at least 1 letter and 1 digit; a special character is not required.";
+
     public const string CompositionMessage = "Password must contain at least one letter and one digit.";
 
     /// <summary>Returns the violated rules (empty when the password is acceptable).</summary>

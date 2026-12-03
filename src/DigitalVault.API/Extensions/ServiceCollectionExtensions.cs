@@ -15,6 +15,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
+using DigitalVault.API.Swagger;
+using Swashbuckle.AspNetCore.SwaggerGen;
 using ValidationException = DigitalVault.BLL.Exceptions.ValidationException;
 
 namespace DigitalVault.API.Extensions;
@@ -164,11 +166,26 @@ public static class ServiceCollectionExtensions
                 BearerFormat = "JWT",
                 Description = "Access token from /api/v1/auth/login.",
             });
-            o.AddSecurityRequirement(document => new OpenApiSecurityRequirement
-            {
-                [new OpenApiSecuritySchemeReference("Bearer", document)] = [],
-            });
+            o.SupportNonNullableReferenceTypes(); // only "string?" is documented as nullable
+            // The Bearer requirement is added per operation (only for endpoints that need a signed-in user).
+            o.OperationFilter<ApiDocsOperationFilter>();
+            o.SchemaFilter<ApiDocsSchemaFilter>();
+            o.ParameterFilter<ApiDocsParameterFilter>();
+            IncludeXmlDocs(o, "DigitalVault.API.xml", "DigitalVault.BLL.xml");
         });
         return services;
+    }
+
+    /// <summary>Adds the XML summaries next to the assemblies; a missing file is simply skipped.</summary>
+    private static void IncludeXmlDocs(SwaggerGenOptions options, params string[] fileNames)
+    {
+        foreach (var fileName in fileNames)
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, fileName);
+            if (File.Exists(path))
+            {
+                options.IncludeXmlComments(path);
+            }
+        }
     }
 }

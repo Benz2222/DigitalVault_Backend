@@ -1,0 +1,82 @@
+namespace DigitalVault.API.Swagger;
+
+/// <summary>
+/// OpenAPI-only metadata of the endpoints whose answers differ from the defaults (a success status other than 200,
+/// and the business error <c>code</c>s the services can throw). Keyed by "Controller.Action". The common errors
+/// (401/403/404/429/400 validation) are derived from the endpoint itself by <see cref="ApiDocsOperationFilter"/>.
+/// </summary>
+public static class ErrorCatalog
+{
+    private static EndpointDoc Doc(int success, params string[] errors) => new(success, Parse(errors));
+
+    private static EndpointDoc Errors(params string[] errors) => new(200, Parse(errors));
+
+    /// <summary>"409 CODE_A CODE_B" means: HTTP 409 with code CODE_A or CODE_B.</summary>
+    private static IReadOnlyDictionary<int, string[]> Parse(string[] errors)
+        => errors.Select(e => e.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .ToDictionary(p => int.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture), p => p[1..]);
+
+    private const string Editable = "VAULT_NOT_EDITABLE HANDOVER_IN_PROGRESS";
+    private const string Beneficiary = "BENEFICIARY_NOT_ELIGIBLE CANNOT_ALLOCATE_TO_SELF ALLOCATION_EXCEEDS_100";
+
+    public static IReadOnlyDictionary<string, EndpointDoc> Endpoints { get; } = new Dictionary<string, EndpointDoc>
+    {
+        // ---- auth
+        ["Auth.Register"] = Doc(201, "409 EMAIL_ALREADY_EXISTS DUPLICATE_DATA"),
+        ["Auth.VerifyEmail"] = Doc(204, "400 INVALID_OTP"),
+        ["Auth.ResendVerification"] = Doc(204),
+        ["Auth.Login"] = Errors("401 INVALID_CREDENTIALS ACCOUNT_LOCKED_OUT EMAIL_NOT_VERIFIED ACCOUNT_DISABLED"),
+        ["Auth.VerifyTwoFactor"] = Errors("401 INVALID_TWO_FACTOR_CODE ACCOUNT_LOCKED_OUT"),
+        ["Auth.ResendTwoFactor"] = Doc(204),
+        ["Auth.Google"] = Errors("401 INVALID_GOOGLE_TOKEN ACCOUNT_DISABLED EMAIL_NOT_VERIFIED",
+            "409 GOOGLE_ACCOUNT_MISMATCH", "503 GOOGLE_LOGIN_NOT_CONFIGURED GOOGLE_UNAVAILABLE"),
+        ["Auth.Refresh"] = Errors("401 INVALID_REFRESH_TOKEN REFRESH_TOKEN_REUSED"),
+        ["Auth.Logout"] = Doc(204),
+        ["Auth.ForgotPassword"] = Doc(204),
+        ["Auth.ResetPassword"] = Doc(204, "400 INVALID_OTP"),
+
+        // ---- me
+        ["Me.ChangePassword"] = Errors("400 INVALID_PASSWORD PASSWORD_UNCHANGED", "403 ACCOUNT_LOCKED_OUT", "409 PASSWORD_NOT_SET"),
+        ["Me.RequestSetPasswordCode"] = Doc(204, "409 PASSWORD_ALREADY_SET"),
+        ["Me.SetPassword"] = Errors("400 INVALID_OTP", "409 PASSWORD_ALREADY_SET"),
+        ["Me.SetupTotp"] = Errors("400 INVALID_PASSWORD", "403 ACCOUNT_LOCKED_OUT", "409 TWO_FACTOR_ALREADY_ENABLED"),
+        ["Me.EnableTotp"] = Errors("400 TOTP_SETUP_REQUIRED INVALID_TWO_FACTOR_CODE", "409 TWO_FACTOR_ALREADY_ENABLED"),
+        ["Me.SetupEmail"] = Doc(204, "409 TWO_FACTOR_ALREADY_ENABLED"),
+        ["Me.EnableEmail"] = Errors("400 INVALID_TWO_FACTOR_CODE", "409 TWO_FACTOR_ALREADY_ENABLED"),
+        ["Me.RequestDisableCode"] = Doc(204, "409 TWO_FACTOR_NOT_ENABLED TWO_FACTOR_NOT_EMAIL"),
+        ["Me.DisableTwoFactor"] = Errors("400 INVALID_PASSWORD INVALID_TWO_FACTOR_CODE", "403 ACCOUNT_LOCKED_OUT", "409 TWO_FACTOR_NOT_ENABLED"),
+        ["Me.RevokeSession"] = Doc(204),
+
+        // ---- owner
+        ["Owner.ConfirmProofOfLife"] = Errors("409 HANDOVER_IN_PROGRESS"),
+
+        // ---- vaults
+        ["Vaults.Create"] = Doc(201),
+        ["Vaults.Update"] = Errors($"409 CONCURRENCY_CONFLICT {Editable}"),
+        ["Vaults.UpdateHandoverInstructions"] = Errors($"409 CONCURRENCY_CONFLICT {Editable}"),
+        ["Vaults.Delete"] = Doc(204, $"409 {Editable}"),
+
+        // ---- assets
+        ["Assets.Create"] = Doc(201, $"409 DUPLICATE_BENEFICIARY {Editable}", $"422 {Beneficiary}"),
+        ["Assets.Update"] = Errors($"409 CONCURRENCY_CONFLICT {Editable}"),
+        ["Assets.UpdateHandoverInstructions"] = Errors($"409 CONCURRENCY_CONFLICT {Editable}"),
+        ["Assets.Delete"] = Doc(204, $"409 {Editable}"),
+        ["Assets.CreateAllocation"] = Doc(201, $"409 DUPLICATE_BENEFICIARY {Editable}", $"422 {Beneficiary}"),
+
+        // ---- allocations
+        ["Allocations.Update"] = Errors($"409 CONCURRENCY_CONFLICT {Editable}", "422 ALLOCATION_EXCEEDS_100"),
+        ["Allocations.Revoke"] = Doc(204, $"409 {Editable}"),
+        ["Allocations.CreateForVault"] = Doc(201, $"409 DUPLICATE_BENEFICIARY {Editable}", $"422 VAULT_HAS_NO_ASSETS {Beneficiary}"),
+
+        // ---- documents
+        ["Documents.Upload"] = Doc(201, $"409 {Editable}", "413 PAYLOAD_TOO_LARGE", "415 UNSUPPORTED_FILE_TYPE",
+            "422 DOCUMENT_LIMIT_REACHED STORAGE_QUOTA_EXCEEDED"),
+        ["Documents.Download"] = new(200, new Dictionary<int, string[]>(), IsFile: true),
+        ["Documents.Delete"] = Doc(204, $"409 {Editable}"),
+    };
+}
+
+/// <param name="Success">The real success status; 204 and 201 replace the default 200 inferred from the action.</param>
+/// <param name="Errors">HTTP status to the business error codes of this endpoint (in addition to the common ones).</param>
+/// <param name="IsFile">The 200 body is a file (the content type is decided by the server from the stored file).</param>
+public sealed record EndpointDoc(int Success, IReadOnlyDictionary<int, string[]> Errors, bool IsFile = false);

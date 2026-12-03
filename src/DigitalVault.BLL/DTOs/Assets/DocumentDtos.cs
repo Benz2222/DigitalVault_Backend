@@ -1,3 +1,5 @@
+using DigitalVault.BLL.DTOs.Common;
+
 namespace DigitalVault.BLL.DTOs.Assets;
 
 /// <summary>Metadata of an uploaded document. The storage key/path is never exposed.</summary>
@@ -8,6 +10,7 @@ public sealed record DocumentDto(
     int Id,
     int AssetId,
     string FileName,
+    [property: ApiValues(ApiValueSets.DocumentTypes)]
     string DocumentType,
     string ContentType,
     long SizeBytes,
