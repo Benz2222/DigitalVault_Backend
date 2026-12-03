@@ -1,16 +1,21 @@
+using DigitalVault.BLL.Access;
 using DigitalVault.BLL.Common;
 using DigitalVault.BLL.Configuration;
 using DigitalVault.BLL.Integrations;
+using DigitalVault.BLL.Interfaces;
 using DigitalVault.BLL.Security;
+using DigitalVault.BLL.Seed;
 using DigitalVault.BLL.Services.Auth;
+using DigitalVault.BLL.Services.Common;
+using DigitalVault.BLL.Services.Executor;
+using DigitalVault.BLL.Services.Handover;
+using DigitalVault.BLL.Services.Legal;
 using DigitalVault.BLL.Services.Owner;
 using DigitalVault.BLL.Services.Vaults;
-using Microsoft.Extensions.Options;
-using DigitalVault.BLL.Interfaces;
-using DigitalVault.BLL.Services.Common;
 using DigitalVault.DAL;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace DigitalVault.BLL;
 
@@ -58,7 +63,9 @@ public static class DependencyInjection
         services.AddScoped<IAccountService, AccountService>();
         services.AddScoped<ITwoFactorService, TwoFactorService>();
         services.AddScoped<ITokenValidationService, TokenValidationService>();
+        services.AddScoped<INotificationService, NotificationService>();
 
+        // Owner & Vaults
         services.AddSingleton<AssetSecretProtector>();
         services.AddScoped<AssetKeyProvider>();
         services.AddScoped<VaultChangeGuard>();
@@ -70,6 +77,21 @@ public static class DependencyInjection
         services.AddScoped<IProofOfLifeService, ProofOfLifeService>();
         services.AddScoped<IActivityService, ActivityService>();
         services.AddScoped<IOwnerHandoverService, OwnerHandoverService>();
+
+        // Executor, Legal & Handover
+        services.AddScoped<IExecutorSelectionService, ExecutorSelectionService>();
+        services.AddScoped<IExecutorService, ExecutorAssignmentService>();
+        services.AddScoped<IProofOfLifeMonitorService, ProofOfLifeMonitorService>();
+        services.AddScoped<IOwnerHaltService, OwnerHaltService>();
+        services.AddScoped<IBeneficiaryReceiptService, BeneficiaryReceiptService>();
+        services.AddScoped<ICaseAccessService, CaseAccessService>();
+        services.AddScoped<ILegalVerifierAssignmentService, LegalVerifierAssignmentService>();
+        services.AddScoped<ISignatureService, MockSignatureService>();
+        services.AddScoped<ISigningKeyService, SigningKeyService>();
+        services.AddScoped<ILegalReviewService, LegalReviewService>();
+        services.AddScoped<IHandoverService, HandoverService>();
+        services.AddScoped<IHandoverConversationService, HandoverConversationService>();
+        services.AddScoped<IDevDataSeeder, DevDataSeeder>();
 
         return services;
     }

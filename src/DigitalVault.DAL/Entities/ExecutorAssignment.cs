@@ -23,6 +23,8 @@ public partial class ExecutorAssignment : IHasConcurrencyStamp
 
     public DateTime AssignedAt { get; set; }
 
+    public DateTime? AcceptDeadline { get; set; }
+
     public DateTime? RespondedAt { get; set; }
 
     public DateTime? EndedAt { get; set; }

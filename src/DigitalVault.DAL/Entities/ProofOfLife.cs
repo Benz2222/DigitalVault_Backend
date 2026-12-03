@@ -22,6 +22,8 @@ public partial class ProofOfLife : IHasCreatedAt, IHasUpdatedAt, IHasConcurrency
 
     public int MissedCount { get; set; }
 
+    public DateTime? LastReminderSentAt { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

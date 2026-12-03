@@ -85,15 +85,15 @@ public sealed class FoundationModelTests
     [
         "DIGITAL_VAULTS", "DIGITAL_ASSETS", "BENEFICIARY_ASSIGNMENTS", "EXECUTOR_ASSIGNMENTS", "HANDOVER_REQUESTS",
         "HANDOVER_CASES", "LEGAL_VERIFICATIONS", "AUTHENTICATIONS", "TWO_FACTOR_AUTHS", "PROOF_OF_LIFE", "REFRESH_TOKENS", "OTP_CHALLENGES",
-        "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES",
+        "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "SIGNING_KEYS",
     ];
 
     [Fact]
-    public void M2_ConcurrencyStampExistsOnExactlyTheFourteenTables()
+    public void M2_ConcurrencyStampExistsOnExactlyTheFifteenTables()
     {
         var withStamp = Entities.Where(e => typeof(IHasConcurrencyStamp).IsAssignableFrom(e.ClrType)).Select(Table);
         Assert.Equal(StampTables.OrderBy(x => x), withStamp.OrderBy(x => x));
-        Assert.Equal(14, StampTables.Length);
+        Assert.Equal(15, StampTables.Length);
     }
 
     [Fact]
@@ -122,7 +122,7 @@ public sealed class FoundationModelTests
             "HANDOVER_DOCUMENTS", "PROOF_OF_LIFE", "CONVERSATIONS",
         ];
         string[] createdOnly = ["ENCRYPTION_KEYS", "NOTIFICATIONS", "PAYMENT_TRANSACTIONS", "SUBSCRIPTION_PLANS", "REFRESH_TOKENS", "OTP_CHALLENGES",
-            "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "EXTERNAL_LOGINS", "STORED_FILES"];
+            "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "EXTERNAL_LOGINS", "SIGNING_KEYS", "STORED_FILES"];
 
         Assert.Equal(
             createdAndUpdated.Concat(createdOnly).OrderBy(x => x),
@@ -131,7 +131,7 @@ public sealed class FoundationModelTests
             createdAndUpdated.OrderBy(x => x),
             Entities.Where(e => typeof(IHasUpdatedAt).IsAssignableFrom(e.ClrType)).Select(Table).OrderBy(x => x));
         Assert.Equal(
-            ["AUDIT_LOGS", "STORED_FILES"],
+            new[] { "AUDIT_LOGS", "BENEFICIARY_RECEIPTS", "DIGITAL_SIGNATURES", "HANDOVER_STATUS_HISTORY", "STORED_FILES" }.OrderBy(x => x),
             Entities.Where(e => typeof(IAppendOnly).IsAssignableFrom(e.ClrType)).Select(Table).OrderBy(x => x));
     }
 
@@ -213,19 +213,30 @@ public sealed class FoundationModelTests
         new("REFRESH_TOKENS", "RevokedReason", typeof(RefreshTokenRevokedReason), 30),
         new("OTP_CHALLENGES", "Purpose", typeof(OtpPurpose), 30),
         new("LOGIN_CHALLENGES", "Method", typeof(TwoFactorMethod), 20),
+        new("HANDOVER_STATUS_HISTORY", "FromStatus", typeof(HandoverRequestStatus), 20),
+        new("HANDOVER_STATUS_HISTORY", "ToStatus", typeof(HandoverRequestStatus), 20),
+        new("SIGNING_KEYS", "Algorithm", typeof(SigningAlgorithm), 30),
+        new("SIGNING_KEYS", "Status", typeof(SigningKeyStatus), 20),
+        new("DIGITAL_SIGNATURES", "Algorithm", typeof(SigningAlgorithm), 30),
+        new("DIGITAL_SIGNATURES", "Status", typeof(DigitalSignatureStatus), 20),
+        new("LEGAL_VERIFICATIONS", "AssignmentMethod", typeof(VerifierAssignmentMethod), 30),
+        new("BENEFICIARY_RECEIPTS", "Status", typeof(BeneficiaryReceiptStatus), 20),
+        new("CONVERSATIONS", "Type", typeof(ConversationType), 20),
+        new("MESSAGES", "MessageType", typeof(MessageType), 20),
     ];
 
     private static IProperty EnumProperty(EnumColumn c) =>
         ModelFixture.ByTable(c.Table).GetProperties().Single(p => Col(p) == c.Column);
 
     [Fact]
-    public void M4_NineteenEnumColumnsAreMapped_AndNoOtherPropertyIsAnEnum()
+    public void M4_TwentyNineEnumColumnsAreMapped_AndNoOtherPropertyIsAnEnum()
     {
         var actual = Entities
             .SelectMany(e => e.GetProperties().Where(p => (Nullable.GetUnderlyingType(p.ClrType) ?? p.ClrType).IsEnum)
                 .Select(p => $"{Table(e)}.{Col(p)}"))
             .OrderBy(x => x);
         Assert.Equal(EnumColumns.Select(c => $"{c.Table}.{c.Column}").OrderBy(x => x), actual);
+        Assert.Equal(29, EnumColumns.Length);
     }
 
     [Fact]
@@ -277,8 +288,15 @@ public sealed class FoundationModelTests
         Assert.Equal(["Email", "Totp"], Enum.GetNames<TwoFactorMethod>());
         Assert.Equal(["Rotated", "Logout", "ReuseDetected", "PasswordChanged", "AdminRevoked", "PasswordReset", "SessionRevoked", "TwoFactorChanged"],
             Enum.GetNames<RefreshTokenRevokedReason>());
-        Assert.Equal(["EmailVerification", "LoginTwoFactor", "PasswordReset", "BeneficiaryStepUp", "AssetSecretStepUp", "TwoFactorSetup", "TwoFactorDisable", "SetPassword"],
+        Assert.Equal(["EmailVerification", "LoginTwoFactor", "PasswordReset", "BeneficiaryStepUp", "AssetSecretStepUp", "TwoFactorSetup", "TwoFactorDisable", "SetPassword", "OwnerHaltStepUp"],
             Enum.GetNames<OtpPurpose>());
+        Assert.Equal(["EcdsaP256Sha256", "RsaPssSha256"], Enum.GetNames<SigningAlgorithm>());
+        Assert.Equal(["Active", "Rotated", "Revoked"], Enum.GetNames<SigningKeyStatus>());
+        Assert.Equal(["Valid", "Revoked"], Enum.GetNames<DigitalSignatureStatus>());
+        Assert.Equal(["SystemRandom", "PreviousRoundRetained", "AdminReassigned"], Enum.GetNames<VerifierAssignmentMethod>());
+        Assert.Equal(["Confirmed"], Enum.GetNames<BeneficiaryReceiptStatus>());
+        Assert.Equal(["HandoverReview"], Enum.GetNames<ConversationType>());
+        Assert.Equal(["Text", "Attachment", "TextWithAttachment"], Enum.GetNames<MessageType>());
     }
 
     [Fact]
@@ -307,6 +325,17 @@ public sealed class FoundationModelTests
         var revoked = Sql("REFRESH_TOKENS", "CK_REFRESH_TOKENS_Revoked");
         Assert.Contains("RevokedAt", revoked);
         Assert.Contains("RevokedReason", revoked);
+
+        Assert.Contains("KeyVersion", Sql("SIGNING_KEYS", "CK_SIGNING_KEYS_KeyVersion"));
+        Assert.Contains("Round", Sql("LEGAL_VERIFICATIONS", "CK_LEGAL_VERIFICATIONS_Round"));
+
+        var verifierPool = Sql("LEGAL_VERIFICATIONS", "CK_LEGAL_VERIFICATIONS_CandidatePoolSize");
+        Assert.Contains("CandidatePoolSize", verifierPool);
+        Assert.Contains("SystemRandom", verifierPool);
+
+        var msgContent = Sql("MESSAGES", "CK_MESSAGES_ContentOrDocument");
+        Assert.Contains("Content", msgContent);
+        Assert.Contains("HandoverDocumentId", msgContent);
     }
 
     [Fact]
@@ -352,6 +381,14 @@ public sealed class FoundationModelTests
         new("HANDOVER_CASES", "UQ_HANDOVER_CASES_RequestId_AssignmentId", ["RequestId", "AssignmentId"]),
         new("BENEFICIARY_RECEIPTS", "UQ_BENEFICIARY_RECEIPTS_HandoverId", ["HandoverId"]),
         new("PROOF_OF_LIFE", "UQ_PROOF_OF_LIFE_UserId", ["UserId"]),
+        new("HANDOVER_REQUESTS", "UQ_HANDOVER_REQUESTS_CaseNumber", ["CaseNumber"]),
+        new("SIGNING_KEYS", "UQ_SIGNING_KEYS_UserId_KeyVersion", ["UserId", "KeyVersion"]),
+        new("SIGNING_KEYS", "UQ_SIGNING_KEYS_UserId_Active", ["UserId"], "Active"),
+        new("SIGNING_KEYS", "UQ_SIGNING_KEYS_PublicKeyFingerprint", ["PublicKeyFingerprint"]),
+        new("DIGITAL_SIGNATURES", "UQ_DIGITAL_SIGNATURES_VerificationId_Valid", ["VerificationId"], "Valid"),
+        new("LEGAL_VERIFICATIONS", "UQ_LEGAL_VERIFICATIONS_RequestId_Round", ["RequestId", "Round"]),
+        new("LEGAL_VERIFICATIONS", "UQ_LEGAL_VERIFICATIONS_RequestId_Pending", ["RequestId"], "Pending"),
+        new("CONVERSATIONS", "UQ_CONVERSATIONS_RequestId", ["RequestId"], "IS NOT NULL"),
     ];
 
     [Fact]
@@ -391,6 +428,15 @@ public sealed class FoundationModelTests
         Assert.Equal(
             new HashSet<string> { "Active" },
             QuotedValues(Filter("BENEFICIARY_ASSIGNMENTS", "UQ_BENEFICIARY_ASSIGNMENTS_AssetId_BeneficiaryId_Active")));
+        Assert.Equal(
+            new HashSet<string> { "Active" },
+            QuotedValues(Filter("SIGNING_KEYS", "UQ_SIGNING_KEYS_UserId_Active")));
+        Assert.Equal(
+            new HashSet<string> { "Valid" },
+            QuotedValues(Filter("DIGITAL_SIGNATURES", "UQ_DIGITAL_SIGNATURES_VerificationId_Valid")));
+        Assert.Equal(
+            new HashSet<string> { "Pending" },
+            QuotedValues(Filter("LEGAL_VERIFICATIONS", "UQ_LEGAL_VERIFICATIONS_RequestId_Pending")));
 
         foreach (var e in Entities)
         {
@@ -409,6 +455,8 @@ public sealed class FoundationModelTests
         Assert.DoesNotContain(ModelFixture.ByTable("HANDOVER_CASES").GetIndexes(), i => i.GetDatabaseName() == "IX_HANDOVER_CASES_RequestId");
         Assert.DoesNotContain(ModelFixture.ByTable("BENEFICIARY_RECEIPTS").GetIndexes(), i => i.GetDatabaseName() == "IX_BENEFICIARY_RECEIPTS_HandoverId");
         Assert.DoesNotContain(ModelFixture.ByTable("ENCRYPTION_KEYS").GetIndexes(), i => i.GetDatabaseName() == "IX_ENCRYPTION_KEYS_AssetId");
+        Assert.DoesNotContain(ModelFixture.ByTable("CONVERSATIONS").GetIndexes(), i => i.GetDatabaseName() == "IX_CONVERSATIONS_RequestId");
+        Assert.DoesNotContain(ModelFixture.ByTable("MESSAGES").GetIndexes(), i => i.GetDatabaseName() == "IX_MESSAGES_ConversationId");
     }
 
     [Fact]
