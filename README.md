@@ -41,7 +41,7 @@ The quick start above needs **no auth setup**:
   (non-root) the folder is `/tmp/digitalvault-mail`: `docker compose exec api sh -c "cat /tmp/digitalvault-mail/*"`.
 - New passwords must be 20-128 characters with at least one letter and one digit (`PasswordPolicy.MinLength`); login accepts any
   length up to 128 so a wrong short password is a normal 401.
-- Swagger UI is at `/swagger` (Development only). Browsers on `http://localhost:5173` and `http://localhost:3000` are allowed by CORS.
+- Swagger UI is at `/swagger` (Development, or any environment with `Swagger__Enabled=true`; off by default). Browsers on `http://localhost:5173` and `http://localhost:3000` are allowed by CORS.
 
 Outside Development the API **refuses to start** unless these are set (user-secrets or environment variables, never committed):
 `Jwt__SigningKey` and `Otp__HashKey` (at least 32 bytes each), `Jwt__Issuer`/`Jwt__Audience` (defaults in `appsettings.json`),
