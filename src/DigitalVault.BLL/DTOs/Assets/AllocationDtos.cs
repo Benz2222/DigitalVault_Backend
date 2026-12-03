@@ -1,3 +1,5 @@
+using DigitalVault.BLL.DTOs.Common;
+
 namespace DigitalVault.BLL.DTOs.Assets;
 
 /// <param name="Version">The allocation version read earlier; a stale version is rejected with 409.</param>
@@ -7,6 +9,7 @@ public sealed record UpdateAllocationRequest(decimal Percentage, Guid Version);
 public sealed record AssetAllocationsDto(
     int AssetId,
     string AssetName,
+    [property: ApiValues(ApiValueSets.AssetCategories)]
     string Category,
     decimal TotalPercentage,
     IReadOnlyList<AllocationDto> Allocations);
