@@ -494,7 +494,7 @@ public sealed class LegalReviewServiceTests
         var ex = await Assert.ThrowsAsync<ConflictException>(() =>
             sut.ApproveAsync(req.RequestId, new ApproveCaseRequest("Approve", staleVersion)));
 
-        Assert.Equal(ConcurrencyRetry.ConflictCode, ex.Code);
+        Assert.Equal("CONCURRENCY_CONFLICT", ex.Code);
         Assert.Single(tx.IsolationLevels);
     }
 
