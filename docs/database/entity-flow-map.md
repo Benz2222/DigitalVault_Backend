@@ -67,24 +67,35 @@
 | `AuditLog` | R/W | Lịch sử hoạt động của chính mình |
 
 ### Luồng 3 — Owner quản lý kho & tài sản (Sprint 3) · OWN-1, OWN-4, OWN-5
+
+**Đợt 4 (03/12/2026):** `AUDIT_LOGS` đọc cho `/me/activity` (theo `UserId`) và access-log vault (không có VaultId: lọc theo `EntityType` `Vault`/`Asset`/`AssetDocument`/`BeneficiaryAssignment` + EXISTS trên id cùng loại); `EXECUTOR_ASSIGNMENTS`, `HANDOVER_REQUESTS` chỉ đọc (xem executor của vault, danh sách case của Owner, chặn confirm proof-of-life khi có hồ sơ mở).
+
+**Đã implement 03/12/2026 (đợt 1 + 2):** vault CRUD (tạo ra là `Active`, xóa mềm = `Closed` + asset/phân bổ Active → `Revoked`), asset CRUD, xem secret. Đợt 2: tài liệu đính kèm asset (upload/list/tải/thu hồi, blob mã hóa trong `STORED_FILES`) và hướng dẫn bàn giao của vault/asset. `GET access-log` đã làm (đợt 4). Sửa/xóa chỉ khi vault `Active` (hoặc `Draft` cũ) và không có `HandoverRequest` mở (`StatusSets.OpenHandoverRequest`).
 | Entity | R/W | Dùng để |
 | --- | --- | --- |
-| `Vault` | W | Tạo/sửa/đóng kho (scope theo `OwnerId`) |
+| `Vault` | W | Tạo (Active)/sửa/đóng kho (scope theo `OwnerId`); `ConcurrencyStamp` = `version` |
 | `DigitalAsset` | W | Tạo/sửa/thu hồi tài sản |
-| `AssetDocument` | W | Upload/tải/thu hồi file (mã hóa) |
-| `EncryptionKey` | W | Sinh/wrap khóa mã hóa cho tài sản |
-| `AuditLog` | W | Mọi thao tác |
+| `AssetDocument` | W | Upload/tải/thu hồi file (mã hóa). Metadata only; `StoragePath` = khóa ngẫu nhiên trỏ `StoredFile`, không lộ ra API; tối đa 20 Active/asset; xóa vault/asset ⇒ Active → `Revoked` |
+| `StoredFile` | R/W | **Bảng mới `STORED_FILES`** (`StorageKey` PK, `Content` bytea đã mã hóa, `CreatedAt`; không FK, insert-only) qua `IFileStorage`; ghi cùng transaction với metadata; list không bao giờ đọc `Content`. Dùng lại được cho giấy chứng tử (Executor) |
+| `EncryptionKey` | R/W | DEK ngẫu nhiên theo tài sản, wrap bằng KEK (`Algorithm = AES-256-GCM`, `KeyVersion = 1`, `Status = Active`); secret nằm ở `DigitalAsset.EncryptedPayload` (AAD gắn asset id). Tạo asset: lưu 2 lần trong một transaction (cần `AssetId`). `AssetKeyProvider` là chỗ duy nhất get-or-create DEK (secret, document, instructions đều dùng; AAD khác nhau: `...`, `...|doc:{storageKey}`, `...|instructions`); tạo DEK đồng thời → vi phạm unique `(AssetId, KeyVersion)` → 409 |
+| `Vault`/`DigitalAsset` `.HandoverInstructionsEncrypted` | W | Hướng dẫn bàn giao (mã hóa); vault: `IEncryptionService` purpose `vault-instructions:{vaultId}`; asset: DEK. Chỉ đọc ở detail, không có trong list |
+| `HandoverRequest` | R | Chặn sửa/xóa khi vault có hồ sơ bàn giao mở |
+| `BeneficiaryAssignment` | W | Xóa asset/vault ⇒ allocation Active → `Revoked` |
+| `AuditLog` | W | Mọi thao tác thay đổi và mỗi lần xem secret (`Asset.SecretViewed`, **không cần step-up OTP**), cùng transaction; cột `EntityType` = `Vault`/`Asset` |
 | `AuditLog` | R | **OWN-5** lịch sử truy cập vào kho của mình (ai xem/tải gì) |
 | *(thiếu)* | — | `ASSET_DOCUMENTS.DocumentType` cho di chúc/giấy tờ sở hữu (B13); ~~hướng dẫn bàn giao (B14), cột dữ liệu mã hóa (S4)~~ đã thêm vào model |
 | `UserSubscription`, `SubscriptionPlan` | R | *(phase sau)* giới hạn số kho/dung lượng |
 
 ### Luồng 4 — Owner phân bổ tài sản cho người thụ hưởng (Sprint 4) · OWN-2
 
+**Đã implement 03/12/2026 (đợt 1):** `POST /vaults/{v}/assets/{a}/allocations` và `beneficiaries` trong `POST .../assets`. **Đợt 3 (03/12/2026):** liệt kê (2 query: asset Active + allocation Active, gom trong bộ nhớ), sửa %, thu hồi (`Revoked`) và phân bổ cả kho. Mọi thay đổi allocation đều `Touch` asset; phân bổ cả kho `Touch` mọi asset và cả vault (xung đột với tạo asset song song). Audit `Allocation.Updated/Revoked` (entity `BeneficiaryAssignment`), `Allocation.Created` (mỗi asset). Chưa làm: `Notification`, gom theo beneficiary (`/beneficiaries`). Chống vượt 100% khi song song: mỗi lần thêm phân bổ đổi `ConcurrencyStamp` của asset (request thứ hai ⇒ 409).
+
 "Nhóm tài sản" = kho (G2): chỉ định cho cả kho = tạo `BeneficiaryAssignment` cho mọi tài sản Active trong kho.
 | Entity | R/W | Dùng để |
 | --- | --- | --- |
 | `BeneficiaryAssignment` | W | Tạo/sửa % phân bổ, thu hồi (tổng ≤ 100%/tài sản) |
-| `User` | R | Tìm người thụ hưởng theo email (phải có tài khoản — xem review B7) |
+| `User` | R | Tìm người thụ hưởng theo email (phải có tài khoản `Active`, tức đã xác minh email — xem review B7); không phải chính Owner |
+| `ExecutorAssignment` | R | Từ chối người đang là Executor `Pending`/`Active` của kho (xung đột lợi ích; chỉ đọc) |
 | `User.Roles` | W | Gán thêm role Beneficiary |
 | `DigitalAsset`, `Vault` | R | Kiểm tra tài sản thuộc kho của Owner |
 | `Notification`, `AuditLog` | W | Báo người thụ hưởng, ghi nhật ký |
@@ -101,7 +112,7 @@
 ### Luồng 6 — Xác nhận còn sống & dead-man switch (Sprint 6) · OWN-3, EXE-1
 | Entity | R/W | Dùng để |
 | --- | --- | --- |
-| `ProofOfLife` | W | Owner bấm "Tôi còn sống"; job đổi Warning/Triggered |
+| `ProofOfLife` | W | Owner bấm "Tôi còn sống" / đổi cài đặt (đã implement đợt 4; dòng tạo ở lần confirm hoặc lưu cài đặt đầu tiên); job đổi Warning/Triggered (chưa làm) |
 | `Vault` | R | Lấy các kho Active của Owner khi quá hạn |
 | `HandoverRequest` | W | Job mở hồ sơ (`RequestType = DeadManSwitch`) |
 | `Notification`, `AuditLog` | W | Nhắc Owner, báo mở hồ sơ |
@@ -196,10 +207,10 @@
 | DigitalAsset | | | W | R | | | R | R | R | | | | |
 | AssetDocument | | | W | | | | | R | R | | | | |
 | EncryptionKey | | | W | | | | | | R | | | | |
-| BeneficiaryAssignment | | | | W | R | | R | | R | | | | |
-| ExecutorAssignment | | | | | W | | R | | | | W | | |
+| BeneficiaryAssignment | | | W | W | R | | R | | R | | | | |
+| ExecutorAssignment | | | | R | W | | R | | | | W | | |
 | ProofOfLife | | | | | | W | | R | | | | | |
-| HandoverRequest | | | | | | W | W | W | R | | W | | R |
+| HandoverRequest | | | R | | | W | W | W | R | | W | | R |
 | HandoverCase | | | | | | | W | | W | R | | | |
 | HandoverDocument | | | | | | | W | R | | | | | |
 | LegalVerification | | | | | | | | W | | | W | | |

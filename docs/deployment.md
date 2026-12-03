@@ -70,6 +70,6 @@ Render → service → Settings → **Deploy Hook**, copy URL. GitHub → repo �
 ## 6. Giới hạn gói free
 
 - Ngủ sau 15 phút không có request; request đầu tiên sau đó chờ khoảng 1 phút. Mở `/health` trước khi demo.
-- 750 giờ/tháng cho cả workspace; đĩa mất khi restart. Khi làm upload tài liệu phải dùng storage ngoài.
+- 750 giờ/tháng cho cả workspace; đĩa mất khi restart. File tài liệu được mã hóa và lưu trong PostgreSQL (bảng `STORED_FILES`), không phụ thuộc đĩa của service; dung lượng tối đa 100 MB mỗi Owner.
 - Mail đang chờ trong bộ nhớ có thể mất khi service restart; người dùng bấm gửi lại mã.
 - Rollback: Render → Events, hoặc đổi image sang tag `sha-<short>`.

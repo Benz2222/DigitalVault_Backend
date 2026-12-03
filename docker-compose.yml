@@ -40,6 +40,10 @@ services:
       # Development mail fallback (no SMTP): the container user is non-root, so write to /tmp, not under /app.
       # Read the verification code with: docker compose exec api sh -c "cat /tmp/digitalvault-mail/*"
       Email__DropDirectory: /tmp/digitalvault-mail
+      # Passed through from .env only when defined (a null value means "take it from the environment, else leave it out").
+      # Do not give these an empty default: an empty KEK makes startup fail.
+      Encryption__Keks__1:
+      Otp__HashKey:
     ports:
       - "${API_PORT:-8080}:8080"
 

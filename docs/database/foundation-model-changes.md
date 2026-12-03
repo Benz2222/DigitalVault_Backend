@@ -103,3 +103,9 @@
 ## 6. Ngoài phạm vi vòng này
 
 OTP/Google, index composite (P1), bảng B3–B18, CHECK cho các cột status phụ, phân loại lỗi PostgreSQL trong `UnitOfWork` (khi chuyển provider).
+
+## 7. Thay đổi schema sau nền tảng
+
+| Ngày | Migration | Thay đổi |
+| --- | --- | --- |
+| 03/12/2026 | `AddStoredFiles` | Thêm bảng **`STORED_FILES`** (`StorageKey` varchar(64) PK, `Content` bytea NOT NULL, `CreatedAt` timestamptz). Không FK (dùng chung được cho document của asset và giấy chứng tử), entity `StoredFile` là `IAppendOnly`. `ASSET_DOCUMENTS.StoragePath` giữ khóa ngẫu nhiên trỏ tới `StorageKey` (không phải đường dẫn file). Truy cập qua `IFileStorage` (DAL, ghi cùng transaction với metadata). Đã duyệt bởi user (Owner đợt 2) |

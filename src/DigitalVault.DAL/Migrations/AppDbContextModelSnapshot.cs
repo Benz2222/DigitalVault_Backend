@@ -1201,6 +1201,25 @@ namespace DigitalVault.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.StoredFile", b =>
+                {
+                    b.Property<string>("StorageKey")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("StorageKey");
+
+                    b.ToTable("STORED_FILES", (string)null);
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.SubscriptionPlan", b =>
                 {
                     b.Property<int>("PlanId")
