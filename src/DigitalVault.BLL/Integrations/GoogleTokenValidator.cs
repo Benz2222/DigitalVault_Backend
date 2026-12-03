@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DigitalVault.BLL.Configuration;
 using DigitalVault.BLL.Exceptions;
 using DigitalVault.BLL.Interfaces;
@@ -33,7 +34,7 @@ public sealed class GoogleTokenValidator : IGoogleTokenValidator
 
     public async Task<GoogleIdentity?> ValidateAsync(string idToken, CancellationToken ct = default)
     {
-        if (!_options.IsConfigured || string.IsNullOrWhiteSpace(idToken))
+        if (!_options.IsConfigured || string.IsNullOrWhiteSpace(idToken) || !HasWellFormedStructure(idToken))
         {
             return null;
         }
@@ -59,6 +60,70 @@ public sealed class GoogleTokenValidator : IGoogleTokenValidator
             // Google's key endpoint could not be reached or timed out (a client-side timeout surfaces as a cancellation):
             // not the caller's fault, so not a 401. A cancellation by the caller itself is not caught here.
             throw new ServiceUnavailableException("Google sign-in is temporarily unavailable.", "GOOGLE_UNAVAILABLE", ex);
+        }
+    }
+
+    /// <summary>
+    /// Cheap structural check done before calling the library: Google.Apis.Auth only wraps some parse failures in
+    /// InvalidJwtException and lets others escape (FormatException, ArgumentException, Newtonsoft JsonException), which would be
+    /// a 500. Doing it here keeps "the client sent garbage" (401) apart from real faults such as a broken key response.
+    /// Requires 3 non-empty base64url segments, header and payload decoding to JSON objects, and the fields the library reads
+    /// having the expected JSON type. The signature is not checked here.
+    /// </summary>
+    private static bool HasWellFormedStructure(string token)
+    {
+        var parts = token.Split('.');
+        if (parts.Length != 3 || parts.Any(p => p.Length == 0))
+        {
+            return false;
+        }
+
+        return TryParseObject(parts[0], out var header) && TryParseObject(parts[1], out var payload)
+            && (header.TryGetProperty("alg", out var alg) is false || alg.ValueKind is JsonValueKind.String or JsonValueKind.Null)
+            && (header.TryGetProperty("kid", out var kid) is false || kid.ValueKind is JsonValueKind.String or JsonValueKind.Null)
+            && IsNumberOrAbsent(payload, "exp") && IsNumberOrAbsent(payload, "iat") && IsNumberOrAbsent(payload, "nbf")
+            && IsStringOrAbsent(payload, "iss") && IsStringOrAbsent(payload, "sub") && IsStringOrAbsent(payload, "email")
+            && IsStringOrAbsent(payload, "name");
+    }
+
+    private static bool IsNumberOrAbsent(JsonElement obj, string name)
+        => !obj.TryGetProperty(name, out var v) || v.ValueKind is JsonValueKind.Number or JsonValueKind.Null;
+
+    private static bool IsStringOrAbsent(JsonElement obj, string name)
+        => !obj.TryGetProperty(name, out var v) || v.ValueKind is JsonValueKind.String or JsonValueKind.Null;
+
+    private static bool TryParseObject(string base64Url, out JsonElement root)
+    {
+        root = default;
+        foreach (var c in base64Url)
+        {
+            if (!(char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            {
+                return false;
+            }
+        }
+
+        if (base64Url.Length % 4 == 1)
+        {
+            return false;
+        }
+
+        try
+        {
+            var s = base64Url.Replace('-', '+').Replace('_', '/');
+            s = s.PadRight(s.Length + (4 - s.Length % 4) % 4, '=');
+            using var doc = JsonDocument.Parse(Convert.FromBase64String(s));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            root = doc.RootElement.Clone();
+            return true;
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException)
+        {
+            return false;
         }
     }
 }
