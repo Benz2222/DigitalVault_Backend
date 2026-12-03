@@ -140,6 +140,8 @@ public sealed class AuthApiFactory : WebApplicationFactory<Program>
         ["RateLimiting:Auth:PermitLimit"] = "1000",
         ["RateLimiting:Otp:PermitLimit"] = "1000",
         ["RateLimiting:Sensitive:PermitLimit"] = "1000",
+        ["RateLimiting:Upload:PermitLimit"] = "1000",
+        ["Storage:RootPath"] = Path.Combine(Path.GetTempPath(), "digitalvault-test-storage"),
         ["Encryption:Keks:1"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
         ["Encryption:CurrentKekVersion"] = "1",
         ["Google:ClientId"] = "test-client-id.apps.googleusercontent.com",

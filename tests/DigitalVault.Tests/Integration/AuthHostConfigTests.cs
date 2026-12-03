@@ -19,6 +19,7 @@ public sealed class AuthHostConfigTests
     private static AuthApiFactory Host(string environment, Dictionary<string, string?> overrides, bool fakeEmail = true)
     {
         overrides["Database:MigrateOnStartup"] = "false";
+        overrides["Database:SeedDevData"] = "false";
         return new AuthApiFactory(DummyConn, new FixedTimeProvider(DateTime.UtcNow), new FakeEmailSender(), overrides, environment, fakeEmail);
     }
 
@@ -149,6 +150,7 @@ public sealed class DevelopmentMailDropTests : IAsyncLifetime
             ["Smtp:Host"] = "",
             ["Smtp:FromAddress"] = "",
             ["Email:DropDirectory"] = _dropDirectory,
+            ["Database:SeedDevData"] = "false",
         };
         await using var factory = new AuthApiFactory(_connectionString, new FixedTimeProvider(DateTime.UtcNow), new FakeEmailSender(),
             overrides, "Development", fakeEmail: false);
@@ -196,6 +198,7 @@ public sealed class DevelopmentMailDropTests : IAsyncLifetime
                 ["Smtp:Host"] = "",
                 ["Smtp:FromAddress"] = "",
                 ["Email:DropDirectory"] = Path.Combine(blocker, "mail"),
+                ["Database:SeedDevData"] = "false",
             };
             await using var factory = new AuthApiFactory(_connectionString, new FixedTimeProvider(DateTime.UtcNow), new FakeEmailSender(),
                 overrides, "Development", fakeEmail: false);

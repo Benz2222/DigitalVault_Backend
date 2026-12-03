@@ -6,7 +6,15 @@ using DigitalVault.DAL.Repositories.Interfaces;
 
 namespace DigitalVault.BLL.Services.Auth;
 
-/// <summary>Audit action names used by the authentication module.</summary>
+/// <summary>Standard outcome values stored in <see cref="AuditLog.Result"/>.</summary>
+public static class AuditResults
+{
+    public const string Success = "Success";
+    public const string Failure = "Failure";
+    public const string Denied = "Denied";
+}
+
+/// <summary>Audit action names used across modules.</summary>
 public static class AuditActions
 {
     public const string Registered = "Auth.Registered";
@@ -31,6 +39,66 @@ public static class AuditActions
     public const string GoogleLinked = "Auth.GoogleLinked";
     public const string PendingAccountCleared = "Auth.PendingAccountCleared";
     public const string ProfileUpdated = "User.ProfileUpdated";
+
+    // Vault & Asset
+    public const string VaultCreated = "Vault.Created";
+    public const string VaultUpdated = "Vault.Updated";
+    public const string VaultActivated = "Vault.Activated";
+    public const string VaultClosed = "Vault.Closed";
+    public const string AssetCreated = "Vault.AssetCreated";
+    public const string AssetUpdated = "Vault.AssetUpdated";
+    public const string AssetRevoked = "Vault.AssetRevoked";
+    public const string AssetDocumentUploaded = "Vault.AssetDocumentUploaded";
+    public const string AssetDocumentDownloaded = "Vault.AssetDocumentDownloaded";
+    public const string AssetDocumentRevoked = "Vault.AssetDocumentRevoked";
+    public const string BeneficiaryAllocationUpdated = "Vault.BeneficiaryAllocationUpdated";
+    public const string BeneficiaryAllocationRevoked = "Vault.BeneficiaryAllocationRevoked";
+
+    // Executor assignment
+    public const string ExecutorNominated = "Executor.Nominated";
+    public const string ExecutorRandomAssigned = "Executor.RandomAssigned";
+    public const string ExecutorRandomAssignmentFailed = "Executor.RandomAssignmentFailed";
+    public const string ExecutorAccepted = "Executor.Accepted";
+    public const string ExecutorDeclined = "Executor.Declined";
+    public const string ExecutorRevoked = "Executor.Revoked";
+    public const string ExecutorReassigned = "Executor.Reassigned";
+    public const string ExecutorTimedOut = "Executor.TimedOut";
+
+    // Handover workflow
+    public const string HandoverOpened = "Handover.Opened";
+    public const string HandoverAccepted = "Handover.Accepted";
+    public const string HandoverDeclined = "Handover.Declined";
+    public const string HandoverDeathCertificateUploaded = "Handover.DeathCertificateUploaded";
+    public const string HandoverDocumentUploaded = "Handover.DocumentUploaded";
+    public const string HandoverDocumentDownloaded = "Handover.DocumentDownloaded";
+    public const string HandoverMessageSent = "Handover.MessageSent";
+    public const string HandoverSubmitted = "Handover.Submitted";
+    public const string HandoverReleased = "Handover.Released";
+    public const string HandoverCompleted = "Handover.Completed";
+    public const string HandoverHalted = "Handover.Halted";
+    public const string HandoverCancelled = "Handover.Cancelled";
+
+    // Legal verification & signing
+    public const string LegalVerifierAssigned = "Legal.VerifierAssigned";
+    public const string LegalVerifierAssignmentFailed = "Legal.VerifierAssignmentFailed";
+    public const string LegalVerifierReassigned = "Legal.VerifierReassigned";
+    public const string LegalApproved = "Legal.Approved";
+    public const string LegalRejected = "Legal.Rejected";
+    public const string LegalAdditionalInfoRequested = "Legal.AdditionalInfoRequested";
+    public const string LegalSigned = "Legal.Signed";
+
+    // Proof of life
+    public const string ProofOfLifeCheckedIn = "ProofOfLife.CheckedIn";
+    public const string ProofOfLifeConfigUpdated = "ProofOfLife.ConfigUpdated";
+    public const string ProofOfLifeReminderSent = "ProofOfLife.ReminderSent";
+    public const string ProofOfLifeWarning = "ProofOfLife.Warning";
+    public const string ProofOfLifeTriggered = "ProofOfLife.Triggered";
+
+    // Beneficiary access
+    public const string BeneficiaryGrantAccessed = "Beneficiary.GrantAccessed";
+    public const string BeneficiaryAssetViewed = "Beneficiary.AssetViewed";
+    public const string BeneficiaryDocumentDownloaded = "Beneficiary.DocumentDownloaded";
+    public const string BeneficiaryReceiptConfirmed = "Beneficiary.ReceiptConfirmed";
 }
 
 public sealed class AuditService : IAuditService
@@ -45,14 +113,17 @@ public sealed class AuditService : IAuditService
     }
 
     public void Record(string action, int? userId, bool success, int? entityId = null)
+        => Record(action, userId, success ? AuditResults.Success : AuditResults.Failure, entityId is null ? null : "User", entityId);
+
+    public void Record(string action, int? userId, string result, string? entityType, int? entityId)
         => _repository.Add(new AuditLog
         {
             UserId = userId,
-            Action = action,
-            EntityType = entityId is null ? null : "User",
+            Action = TextUtil.Truncate(action, 100),
+            EntityType = TextUtil.TruncateOrNull(entityType, 50),
             EntityId = entityId,
             Ipaddress = Truncate(_currentUser.IpAddress, 45),
-            Result = success ? "Success" : "Failure",
+            Result = TextUtil.Truncate(result, 20),
         });
 
     private static string? Truncate(string? value, int max)
