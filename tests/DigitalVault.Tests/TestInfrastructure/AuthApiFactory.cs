@@ -133,6 +133,7 @@ public sealed class AuthApiFactory : WebApplicationFactory<Program>
     public static Dictionary<string, string?> Defaults() => new()
     {
         ["Database:MigrateOnStartup"] = "true",
+        ["Database:SeedDevData"] = "false",
         ["Jwt:SigningKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)),
         ["Otp:HashKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)),
         ["Smtp:Host"] = "smtp.test.invalid",
