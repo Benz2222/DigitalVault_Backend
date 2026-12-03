@@ -11,45 +11,12 @@ using DigitalVault.BLL.Services.Common;
 using DigitalVault.BLL.Services.Handover;
 using DigitalVault.DAL.Entities;
 using DigitalVault.DAL.Enums;
-using DigitalVault.DAL.BlobStorage;
 using Microsoft.Extensions.Options;
 
 namespace DigitalVault.Tests.Unit.Handover;
 
 public sealed class HandoverConversationServiceTests
 {
-    private sealed class InMemoryFileStorage : IHandoverBlobStorage
-    {
-        public Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
-        public List<string> DeletedKeys { get; } = [];
-
-        public async Task SaveAsync(string storageKey, Stream encryptedContent, CancellationToken ct = default)
-        {
-            using var ms = new MemoryStream();
-            await encryptedContent.CopyToAsync(ms, ct);
-            Files[storageKey] = ms.ToArray();
-        }
-
-        public Task<Stream> OpenReadAsync(string storageKey, CancellationToken ct = default)
-        {
-            if (!Files.TryGetValue(storageKey, out var bytes))
-            {
-                throw new FileNotFoundException("Not found", storageKey);
-            }
-
-            Stream stream = new MemoryStream(bytes, writable: false);
-            return Task.FromResult(stream);
-        }
-
-        public Task<bool> TryDeleteAsync(string storageKey, CancellationToken ct = default)
-        {
-            DeletedKeys.Add(storageKey);
-            return Task.FromResult(Files.Remove(storageKey));
-        }
-
-        public Task<bool> ExistsAsync(string storageKey, CancellationToken ct = default)
-            => Task.FromResult(Files.ContainsKey(storageKey));
-    }
 
     private static (
         HandoverConversationService Sut,
@@ -91,12 +58,6 @@ public sealed class HandoverConversationServiceTests
             Keks = new Dictionary<string, string> { ["1"] = kek },
         }));
 
-        var storageOptions = Options.Create(new StorageOptions
-        {
-            RootPath = Path.GetTempPath(),
-            MaxFileSizeBytes = 10 * 1024 * 1024,
-        });
-
         var caseAccess = new CaseAccessService(handovers, assignments, audit, tx);
 
         var sut = new HandoverConversationService(
@@ -111,8 +72,7 @@ public sealed class HandoverConversationServiceTests
             tx,
             emails,
             currentUser,
-            clock,
-            storageOptions);
+            clock);
 
         return (sut, handovers, conversations, assignments, verifications, notifRepo, audit, tx, emails, currentUser, clock, storage, encryption);
     }
@@ -309,9 +269,9 @@ public sealed class HandoverConversationServiceTests
     }
 
     [Fact]
-    public async Task SendMessage_WhenDbSaveFailsAfterUpload_CleansUpBlobAndDoesNotEnqueueEmail()
+    public async Task SendMessage_WhenDbSaveFails_DoesNotEnqueueEmailOrWriteAudit()
     {
-        var (sut, handovers, _, assignments, verifications, _, _, tx, emails, _, _, storage, _) =
+        var (sut, handovers, _, assignments, verifications, _, audit, tx, emails, _, _, _, _) =
             CreateSut(currentUserId: 20, roles: [RoleNames.Executor]);
 
         SeedCaseWithExecutorAndVerifier(handovers, assignments, verifications);
@@ -327,8 +287,7 @@ public sealed class HandoverConversationServiceTests
             "application/pdf",
             pdfBytes.Length)));
 
-        Assert.Empty(storage.Files);
-        Assert.Single(storage.DeletedKeys);
+        Assert.Empty(audit.Entries);
         Assert.Empty(emails.Enqueued);
     }
 

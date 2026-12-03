@@ -9,10 +9,10 @@ using Microsoft.Extensions.Options;
 
 namespace DigitalVault.Tests.Unit.Handover;
 
-public sealed class OwnerHandoverServiceTests
+public sealed class OwnerHaltServiceTests
 {
     private static (
-        OwnerHandoverService Sut,
+        OwnerHaltService Sut,
         FakeHandoverRequestRepository Handovers,
         FakeLegalVerificationRepository LegalVerifications,
         FakeProofOfLifeRepository PolRepo,
@@ -40,7 +40,7 @@ public sealed class OwnerHandoverServiceTests
 
         users.Users.Add(new User { UserId = 10, FullName = "Owner", Email = "owner@test.dev", Status = UserStatus.Active });
 
-        var sut = new OwnerHandoverService(
+        var sut = new OwnerHaltService(
             handovers,
             legalVerifications,
             polRepo,

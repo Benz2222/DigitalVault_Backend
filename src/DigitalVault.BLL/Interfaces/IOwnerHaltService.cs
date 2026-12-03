@@ -2,7 +2,7 @@ using DigitalVault.BLL.DTOs.Owner;
 
 namespace DigitalVault.BLL.Interfaces;
 
-public interface IOwnerHandoverService
+public interface IOwnerHaltService
 {
     Task<RequestStepUpResponse> RequestHaltStepUpAsync(CancellationToken ct = default);
 

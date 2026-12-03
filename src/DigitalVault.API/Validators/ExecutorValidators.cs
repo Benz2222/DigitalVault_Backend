@@ -1,5 +1,6 @@
 using DigitalVault.API.Models;
 using DigitalVault.BLL.DTOs.Executor;
+using DigitalVault.BLL.Services.Owner;
 using FluentValidation;
 
 namespace DigitalVault.API.Validators;
@@ -23,21 +24,23 @@ public sealed class DeclineAssignmentRequestValidator : AbstractValidator<Declin
     }
 }
 
-public sealed class PagingQueryValidator : AbstractValidator<PagingQuery>
-{
-    public PagingQueryValidator()
-    {
-        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
-        RuleFor(x => x.PageSize).InclusiveBetween(1, 100);
-    }
-}
-
 public sealed class ExecutorAssignmentFilterQueryValidator : AbstractValidator<ExecutorAssignmentFilterQuery>
 {
     public ExecutorAssignmentFilterQueryValidator()
     {
         RuleFor(x => x.Status).MaximumLength(30);
-        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
-        RuleFor(x => x.PageSize).InclusiveBetween(1, 100);
+        RuleFor(x => x.Page).InclusiveBetween(1, PagingRules.MaxPage);
+        RuleFor(x => x.PageSize).InclusiveBetween(1, PagingRules.MaxPageSize);
+    }
+}
+
+public sealed class EligibleExecutorsQueryValidator : AbstractValidator<EligibleExecutorsQuery>
+{
+    public EligibleExecutorsQueryValidator()
+    {
+        RuleFor(x => x.VaultId).GreaterThan(0).When(x => x.VaultId.HasValue);
+        RuleFor(x => x.Search).MaximumLength(100);
+        RuleFor(x => x.Page).InclusiveBetween(1, PagingRules.MaxPage);
+        RuleFor(x => x.PageSize).InclusiveBetween(1, PagingRules.MaxPageSize);
     }
 }

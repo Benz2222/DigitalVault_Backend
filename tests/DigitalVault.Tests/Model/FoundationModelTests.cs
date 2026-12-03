@@ -122,7 +122,7 @@ public sealed class FoundationModelTests
             "HANDOVER_DOCUMENTS", "PROOF_OF_LIFE", "CONVERSATIONS",
         ];
         string[] createdOnly = ["ENCRYPTION_KEYS", "NOTIFICATIONS", "PAYMENT_TRANSACTIONS", "SUBSCRIPTION_PLANS", "REFRESH_TOKENS", "OTP_CHALLENGES",
-            "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "EXTERNAL_LOGINS", "SIGNING_KEYS"];
+            "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "EXTERNAL_LOGINS", "SIGNING_KEYS", "STORED_FILES"];
 
         Assert.Equal(
             createdAndUpdated.Concat(createdOnly).OrderBy(x => x),
@@ -131,7 +131,7 @@ public sealed class FoundationModelTests
             createdAndUpdated.OrderBy(x => x),
             Entities.Where(e => typeof(IHasUpdatedAt).IsAssignableFrom(e.ClrType)).Select(Table).OrderBy(x => x));
         Assert.Equal(
-            new[] { "AUDIT_LOGS", "BENEFICIARY_RECEIPTS", "DIGITAL_SIGNATURES", "HANDOVER_STATUS_HISTORY" }.OrderBy(x => x),
+            new[] { "AUDIT_LOGS", "BENEFICIARY_RECEIPTS", "DIGITAL_SIGNATURES", "HANDOVER_STATUS_HISTORY", "STORED_FILES" }.OrderBy(x => x),
             Entities.Where(e => typeof(IAppendOnly).IsAssignableFrom(e.ClrType)).Select(Table).OrderBy(x => x));
     }
 

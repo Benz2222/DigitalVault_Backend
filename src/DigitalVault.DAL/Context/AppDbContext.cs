@@ -63,6 +63,8 @@ public partial class AppDbContext : DbContext
 
     public virtual DbSet<SigningKey> SigningKeys { get; set; }
 
+    public virtual DbSet<StoredFile> StoredFiles { get; set; }
+
     public virtual DbSet<SubscriptionPlan> SubscriptionPlans { get; set; }
 
     public virtual DbSet<TwoFactorAuth> TwoFactorAuths { get; set; }
@@ -976,6 +978,19 @@ public partial class AppDbContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_UserSub_Users");
+        });
+
+        modelBuilder.Entity<StoredFile>(entity =>
+        {
+            entity.HasKey(e => e.StorageKey);
+
+            entity.ToTable("STORED_FILES");
+
+            entity.Property(e => e.StorageKey)
+                .HasMaxLength(64)
+                .IsUnicode(false)
+                .ValueGeneratedNever();
+            entity.Property(e => e.Content).IsRequired();
         });
 
         OnModelCreatingPartial(modelBuilder);

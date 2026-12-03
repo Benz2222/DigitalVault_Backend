@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using DigitalVault.BLL.Access;
@@ -16,45 +15,12 @@ using DigitalVault.BLL.Services.Legal;
 using DigitalVault.DAL.Entities;
 using DigitalVault.DAL.Enums;
 using DigitalVault.DAL.Repositories.Interfaces;
-using DigitalVault.DAL.BlobStorage;
 using Microsoft.Extensions.Options;
 
 namespace DigitalVault.Tests.Unit.Handover;
 
 public sealed class HandoverServiceTests
 {
-    private sealed class InMemoryFileStorage : IHandoverBlobStorage
-    {
-        public Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
-        public List<string> DeletedKeys { get; } = [];
-
-        public async Task SaveAsync(string storageKey, Stream encryptedContent, CancellationToken ct = default)
-        {
-            using var ms = new MemoryStream();
-            await encryptedContent.CopyToAsync(ms, ct);
-            Files[storageKey] = ms.ToArray();
-        }
-
-        public Task<Stream> OpenReadAsync(string storageKey, CancellationToken ct = default)
-        {
-            if (!Files.TryGetValue(storageKey, out var bytes))
-            {
-                throw new FileNotFoundException("Not found", storageKey);
-            }
-
-            Stream s = new MemoryStream(bytes, writable: false);
-            return Task.FromResult(s);
-        }
-
-        public Task<bool> TryDeleteAsync(string storageKey, CancellationToken ct = default)
-        {
-            DeletedKeys.Add(storageKey);
-            return Task.FromResult(Files.Remove(storageKey));
-        }
-
-        public Task<bool> ExistsAsync(string storageKey, CancellationToken ct = default)
-            => Task.FromResult(Files.ContainsKey(storageKey));
-    }
 
     private static (
         HandoverService Sut,
@@ -96,12 +62,8 @@ public sealed class HandoverServiceTests
             CurrentKekVersion = 1,
             Keks = new Dictionary<string, string> { ["1"] = kek },
         }));
+        var protector = new AssetSecretProtector(encryption);
 
-        var storageOptions = Options.Create(new StorageOptions
-        {
-            RootPath = Path.GetTempPath(),
-            MaxFileSizeBytes = 10 * 1024 * 1024,
-        });
         var handoverOptions = Options.Create(HandoverTestOptions.DefaultHandover);
 
         var selection = new ExecutorSelectionService(
@@ -122,6 +84,7 @@ public sealed class HandoverServiceTests
             selection,
             verifierAssignment,
             encryption,
+            protector,
             storage,
             notifications,
             audit,
@@ -130,8 +93,7 @@ public sealed class HandoverServiceTests
             currentUser,
             random,
             clock,
-            handoverOptions,
-            storageOptions);
+            handoverOptions);
 
         return (sut, handovers, assignments, verifications, vaults, notifRepo, audit, tx, emails, currentUser, clock, storage, encryption);
     }
@@ -144,6 +106,7 @@ public sealed class HandoverServiceTests
         int ownerId = 10,
         int executorId = 20)
     {
+        var protector = new AssetSecretProtector(encryption);
         var owner = new User { UserId = ownerId, FullName = "Owner One", Email = "owner@test.dev", Status = UserStatus.Active };
         var executor = new User { UserId = executorId, FullName = "Exec One", Email = "exec@test.dev", Status = UserStatus.Active };
         var vault = new Vault
@@ -157,7 +120,7 @@ public sealed class HandoverServiceTests
             HandoverInstructionsEncrypted = encryption.Encrypt(
                 Encoding.UTF8.GetBytes("Deliver hardware key to beneficiary."),
                 ownerId,
-                "vault-handover-instructions"),
+                "vault-instructions:1"),
         };
 
         var dek = Enumerable.Range(10, 32).Select(i => (byte)i).ToArray();
@@ -170,10 +133,11 @@ public sealed class HandoverServiceTests
             Description = "Hardware wallet",
             Status = AssetStatus.Active,
             EncryptedPayload = [1, 2, 3, 4],
-            HandoverInstructionsEncrypted = EncryptWithDek(
-                Encoding.UTF8.GetBytes("Verify physical envelope in safe."),
+            HandoverInstructionsEncrypted = protector.EncryptInstructions(
                 dek,
-                keyVersion: 1),
+                assetId: 100,
+                keyVersion: 1,
+                Encoding.UTF8.GetBytes("Verify physical envelope in safe.")),
             EncryptionKeys =
             [
                 new EncryptionKey
@@ -181,9 +145,9 @@ public sealed class HandoverServiceTests
                     KeyId = 1,
                     AssetId = 100,
                     KeyVersion = 1,
-                    Algorithm = "AES-256-GCM",
+                    Algorithm = AssetSecretProtector.Algorithm,
                     Status = "Active",
-                    EncryptedKey = encryption.Encrypt(dek, ownerId, "asset-dek:100:v1"),
+                    EncryptedKey = protector.WrapDataKey(dek, ownerId, 100),
                 },
             ],
             BeneficiaryAssignments =
@@ -220,26 +184,6 @@ public sealed class HandoverServiceTests
             executorId, executor.FullName, executor.Email, UserStatus.Active, null, true, false, false, 1, false, true));
 
         return (vault, assignment, owner, executor);
-    }
-
-    private static byte[] EncryptWithDek(ReadOnlySpan<byte> plaintext, byte[] dek, int keyVersion)
-    {
-        const byte formatVersion = 1;
-        const int headerSize = 5;
-        const int nonceSize = 12;
-        const int tagSize = 16;
-
-        var envelope = new byte[headerSize + nonceSize + tagSize + plaintext.Length];
-        envelope[0] = formatVersion;
-        BinaryPrimitives.WriteInt32BigEndian(envelope.AsSpan(1, 4), keyVersion);
-        var nonce = envelope.AsSpan(headerSize, nonceSize);
-        var tag = envelope.AsSpan(headerSize + nonceSize, tagSize);
-        var ciphertext = envelope.AsSpan(headerSize + nonceSize + tagSize);
-        RandomNumberGenerator.Fill(nonce);
-
-        using var aes = new AesGcm(dek, tagSize);
-        aes.Encrypt(nonce, plaintext, ciphertext, tag, envelope.AsSpan(0, headerSize));
-        return envelope;
     }
 
     private static HandoverRequest SeedOpenRequest(
@@ -415,9 +359,9 @@ public sealed class HandoverServiceTests
     }
 
     [Fact]
-    public async Task UploadDeathCertificateAsync_WhenTransactionFails_DeletesOrphanBlob()
+    public async Task UploadDeathCertificateAsync_WhenTransactionFails_DoesNotSaveDocumentOrAudit()
     {
-        var (sut, handovers, assignments, _, vaults, _, _, tx, _, _, clock, storage, encryption) =
+        var (sut, handovers, assignments, _, vaults, _, audit, tx, _, _, clock, _, encryption) =
             CreateSut(currentUserId: 20);
         var (vault, _, _, executor) = SeedActiveVaultWithExecutor(vaults, assignments, encryption, clock.UtcNow);
         var req = SeedOpenRequest(handovers, vault, executor, HandoverRequestStatus.Draft, clock.UtcNow);
@@ -430,8 +374,7 @@ public sealed class HandoverServiceTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             sut.UploadDeathCertificateAsync(req.RequestId, new UploadHandoverDocumentRequest(stream, "cert.pdf", "application/pdf", pdf.Length, null)));
 
-        Assert.Empty(storage.Files);
-        Assert.Single(storage.DeletedKeys);
+        Assert.Empty(audit.Entries);
     }
 
     [Theory]
@@ -755,9 +698,9 @@ public sealed class HandoverServiceTests
     }
 
     [Fact]
-    public async Task CompleteCaseAsync_WithReportWhenDbFails_CleansUpOrphanBlob()
+    public async Task CompleteCaseAsync_WithReportWhenDbFails_DoesNotWriteAuditOrEmail()
     {
-        var (sut, handovers, assignments, _, vaults, _, _, tx, _, _, clock, storage, encryption) =
+        var (sut, handovers, assignments, _, vaults, _, audit, tx, emails, _, clock, _, encryption) =
             CreateSut(currentUserId: 20, roles: [RoleNames.Executor]);
         var (vault, _, _, executor) = SeedActiveVaultWithExecutor(vaults, assignments, encryption, clock.UtcNow);
         var req = SeedOpenRequest(handovers, vault, executor, HandoverRequestStatus.In_Progress, clock.UtcNow);
@@ -773,8 +716,8 @@ public sealed class HandoverServiceTests
                 new CompleteHandoverRequest("Fail"),
                 new UploadHandoverDocumentRequest(stream, "report.pdf", "application/pdf", reportBytes.Length, "CompletionReport")));
 
-        Assert.Empty(storage.Files);
-        Assert.Single(storage.DeletedKeys);
+        Assert.Empty(audit.Entries);
+        Assert.Empty(emails.Enqueued);
     }
 
     [Fact]
@@ -799,6 +742,7 @@ public sealed class HandoverServiceTests
             CurrentKekVersion = 1,
             Keks = new Dictionary<string, string> { ["1"] = kek },
         }));
+        var protector = new AssetSecretProtector(encryption);
         var handoverOptions = Options.Create(new HandoverOptions
         {
             ExecutorAcceptSlaDays = 7,
@@ -806,11 +750,6 @@ public sealed class HandoverServiceTests
             LegalMaxActiveCases = 10,
             CoolingOffHours = 24,
             JobPollingIntervalMinutes = 60,
-        });
-        var storageOptions = Options.Create(new StorageOptions
-        {
-            RootPath = Path.GetTempPath(),
-            MaxFileSizeBytes = 10 * 1024 * 1024,
         });
 
         var sut = new HandoverService(
@@ -823,6 +762,7 @@ public sealed class HandoverServiceTests
             new ExecutorSelectionService(assignments, vaults, notifRepo, notifications, audit, random, tx, emails, clock, handoverOptions),
             new LegalVerifierAssignmentService(verifications, notifRepo, notifications, audit, random, tx, clock, handoverOptions),
             encryption,
+            protector,
             storage,
             notifications,
             audit,
@@ -831,8 +771,7 @@ public sealed class HandoverServiceTests
             currentUser,
             random,
             clock,
-            handoverOptions,
-            storageOptions);
+            handoverOptions);
 
         var (vault, _, _, executor) = SeedActiveVaultWithExecutor(vaults, assignments, encryption, clock.UtcNow);
         var req = SeedOpenRequest(handovers, vault, executor, HandoverRequestStatus.Approved, clock.UtcNow.AddHours(-30));
@@ -865,5 +804,23 @@ public sealed class HandoverServiceTests
         Assert.Contains(audit.Entries, e => e.Action == AuditActions.HandoverReleased && e.EntityId == req.RequestId);
         Assert.Contains(notifRepo.Items, n => n.UserId == 30 && n.Type == "InheritanceGranted");
         Assert.Equal(3, emails.Enqueued.Count); // executor + owner + beneficiary
+    }
+
+    [Fact]
+    public async Task OpenByExecutorAsync_And_AcceptCaseAsync_WhenVaultClosed_ThrowVaultClosed()
+    {
+        var (sut, handovers, assignments, _, vaults, _, _, _, _, _, clock, _, encryption) =
+            CreateSut(currentUserId: 20, roles: [RoleNames.Executor]);
+        var (vault, assignment, _, executor) = SeedActiveVaultWithExecutor(vaults, assignments, encryption, clock.UtcNow);
+        vault.Status = VaultStatus.Closed;
+
+        var openEx = await Assert.ThrowsAsync<ConflictException>(() => sut.OpenByExecutorAsync(assignment.ExecutorAssignmentId));
+        Assert.Equal("VAULT_CLOSED", openEx.Code);
+
+        var req = SeedOpenRequest(handovers, vault, executor, HandoverRequestStatus.Pending_Executor, clock.UtcNow, clock.UtcNow.AddDays(7));
+        vault.Status = VaultStatus.Closed;
+
+        var acceptEx = await Assert.ThrowsAsync<ConflictException>(() => sut.AcceptCaseAsync(req.RequestId));
+        Assert.Equal("VAULT_CLOSED", acceptEx.Code);
     }
 }

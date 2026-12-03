@@ -1,5 +1,8 @@
 using DigitalVault.BLL.DTOs.Account;
+using DigitalVault.API.Models;
 using DigitalVault.BLL.DTOs.Auth;
+using DigitalVault.BLL.DTOs.Common;
+using DigitalVault.BLL.DTOs.Owner;
 using DigitalVault.BLL.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -18,11 +21,13 @@ public sealed class MeController : ControllerBase
 {
     private readonly IAccountService _account;
     private readonly ITwoFactorService _twoFactor;
+    private readonly IActivityService _activity;
 
-    public MeController(IAccountService account, ITwoFactorService twoFactor)
+    public MeController(IAccountService account, ITwoFactorService twoFactor, IActivityService activity)
     {
         _account = account;
         _twoFactor = twoFactor;
+        _activity = activity;
     }
 
     [HttpGet]
@@ -107,4 +112,11 @@ public sealed class MeController : ControllerBase
         await _account.RevokeSessionAsync(sessionId, ct);
         return NoContent();
     }
+
+    // ---------------- activity
+
+    /// <summary>The caller's own audit rows, newest first.</summary>
+    [HttpGet("activity")]
+    public async Task<ActionResult<PagedResult<ActivityEntryDto>>> Activity([FromQuery] PagingQuery query, CancellationToken ct)
+        => Ok(await _activity.GetMyActivityAsync(query.Page, query.PageSize, ct));
 }

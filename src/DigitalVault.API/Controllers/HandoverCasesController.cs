@@ -2,7 +2,7 @@ using System.Text.Json;
 using DigitalVault.API.Authorization;
 using DigitalVault.API.Filters;
 using DigitalVault.API.Models;
-using DigitalVault.BLL.Common;
+using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.DTOs.Conversation;
 using DigitalVault.BLL.DTOs.Handover;
 using DigitalVault.BLL.Exceptions;

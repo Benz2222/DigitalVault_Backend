@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -18,7 +17,7 @@ using Npgsql;
 namespace DigitalVault.Tests.Integration.Handover;
 
 /// <summary>
-/// Isolated PostgreSQL database (created via EnsureCreatedAsync from the current EF model) and real API host
+/// Isolated PostgreSQL database (migrated via MigrateAsync from all EF Core migrations) and real API host
 /// for Handover workflow integration tests.
 /// </summary>
 public abstract class HandoverIntegrationTestBase : IAsyncLifetime
@@ -26,7 +25,6 @@ public abstract class HandoverIntegrationTestBase : IAsyncLifetime
     protected const string DefaultPassword = "Correct-Horse-Battery-9";
 
     private readonly string _database = $"dv_handover_{Guid.NewGuid():N}";
-    private readonly string _storageRoot = Path.Combine(Path.GetTempPath(), $"dv-handover-int-{Guid.NewGuid():N}");
     private string _connectionString = string.Empty;
 
     protected FixedTimeProvider Time { get; } = new(new DateTime(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc));
@@ -47,14 +45,13 @@ public abstract class HandoverIntegrationTestBase : IAsyncLifetime
             new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(_connectionString).Options,
             Time))
         {
-            await ctx.Database.EnsureCreatedAsync();
+            await ctx.Database.MigrateAsync();
         }
 
         var overrides = new Dictionary<string, string?>
         {
             ["Database:MigrateOnStartup"] = "false",
             ["Database:SeedDevData"] = "false",
-            ["Storage:RootPath"] = _storageRoot,
         };
 
         if (ExtraConfigOverrides is not null)
@@ -85,11 +82,6 @@ public abstract class HandoverIntegrationTestBase : IAsyncLifetime
         await using var ctx = new AppDbContext(
             new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(_connectionString).Options);
         await ctx.Database.EnsureDeletedAsync();
-
-        if (Directory.Exists(_storageRoot))
-        {
-            Directory.Delete(_storageRoot, recursive: true);
-        }
     }
 
     protected static string NewEmail(string prefix) => $"{prefix}.{Guid.NewGuid():N}@handover.test";
@@ -184,15 +176,16 @@ public abstract class HandoverIntegrationTestBase : IAsyncLifetime
         return body.GetProperty("accessToken").GetString()!;
     }
 
-    protected async Task<Vault> SeedDraftVaultAsync(
+    protected async Task<Vault> SeedVaultAsync(
         int ownerId,
         string vaultName,
         IReadOnlyList<(int BeneficiaryId, decimal Allocation)> allocations,
-        VaultStatus status = VaultStatus.Draft,
+        VaultStatus status = VaultStatus.Active,
         string? vaultInstructions = "Deliver sealed instructions to beneficiaries.",
         string? assetInstructions = "Follow asset handover steps.")
     {
         var encryption = Factory.Services.GetRequiredService<IEncryptionService>();
+        var protector = Factory.Services.GetRequiredService<AssetSecretProtector>();
 
         return await WithDbAsync(async db =>
         {
@@ -202,36 +195,44 @@ public abstract class HandoverIntegrationTestBase : IAsyncLifetime
                 VaultName = vaultName,
                 Description = "Integration test vault",
                 Status = status,
-                HandoverInstructionsEncrypted = vaultInstructions is null
-                    ? null
-                    : encryption.Encrypt(Encoding.UTF8.GetBytes(vaultInstructions), ownerId, "vault-handover-instructions"),
             };
             db.DigitalVaults.Add(vault);
             await db.SaveChangesAsync();
 
-            var dek = RandomNumberGenerator.GetBytes(32);
+            if (vaultInstructions is not null)
+            {
+                var vaultPlain = Encoding.UTF8.GetBytes(vaultInstructions);
+                vault.HandoverInstructionsEncrypted = encryption.Encrypt(vaultPlain, ownerId, $"vault-instructions:{vault.VaultId}");
+                CryptographicOperations.ZeroMemory(vaultPlain);
+            }
+
+            var asset = new DigitalAsset
+            {
+                VaultId = vault.VaultId,
+                AssetName = "Primary Crypto Wallet",
+                AssetType = "CryptoWallet",
+                Description = "Hardware wallet backup",
+                Status = AssetStatus.Active,
+            };
+            db.DigitalAssets.Add(asset);
+            await db.SaveChangesAsync();
+
+            var dek = protector.NewDataKey();
             try
             {
-                var asset = new DigitalAsset
+                asset.EncryptedPayload = protector.Encrypt(dek, asset.AssetId, 1, "{\"seed\":\"top-secret\"}"u8);
+                if (assetInstructions is not null)
                 {
-                    VaultId = vault.VaultId,
-                    AssetName = "Primary Crypto Wallet",
-                    AssetType = "CryptoWallet",
-                    Description = "Hardware wallet backup",
-                    Status = AssetStatus.Active,
-                    EncryptedPayload = EncryptWithDek("{\"seed\":\"top-secret\"}"u8, dek, 1),
-                    HandoverInstructionsEncrypted = assetInstructions is null
-                        ? null
-                        : EncryptWithDek(Encoding.UTF8.GetBytes(assetInstructions), dek, 1),
-                };
-                db.DigitalAssets.Add(asset);
-                await db.SaveChangesAsync();
+                    var assetPlain = Encoding.UTF8.GetBytes(assetInstructions);
+                    asset.HandoverInstructionsEncrypted = protector.EncryptInstructions(dek, asset.AssetId, 1, assetPlain);
+                    CryptographicOperations.ZeroMemory(assetPlain);
+                }
 
                 db.EncryptionKeys.Add(new EncryptionKey
                 {
                     AssetId = asset.AssetId,
-                    EncryptedKey = encryption.Encrypt(dek, ownerId, $"asset-dek:{asset.AssetId}:v1"),
-                    Algorithm = "AES-256-GCM",
+                    EncryptedKey = protector.WrapDataKey(dek, ownerId, asset.AssetId),
+                    Algorithm = AssetSecretProtector.Algorithm,
                     KeyVersion = 1,
                     Status = "Active",
                 });
@@ -356,25 +357,4 @@ public abstract class HandoverIntegrationTestBase : IAsyncLifetime
 
     protected static byte[] CreateSamplePngBytes()
         => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
-
-    private static byte[] EncryptWithDek(ReadOnlySpan<byte> plaintext, byte[] dek, int keyVersion)
-    {
-        const byte formatVersion = 1;
-        const int headerSize = 5;
-        const int nonceSize = 12;
-        const int tagSize = 16;
-
-        var envelope = new byte[headerSize + nonceSize + tagSize + plaintext.Length];
-        envelope[0] = formatVersion;
-        BinaryPrimitives.WriteInt32BigEndian(envelope.AsSpan(1, 4), keyVersion);
-
-        var nonce = envelope.AsSpan(headerSize, nonceSize);
-        var tag = envelope.AsSpan(headerSize + nonceSize, tagSize);
-        var ciphertext = envelope.AsSpan(headerSize + nonceSize + tagSize);
-        RandomNumberGenerator.Fill(nonce);
-
-        using var aes = new AesGcm(dek, tagSize);
-        aes.Encrypt(nonce, plaintext, ciphertext, tag, envelope.AsSpan(0, headerSize));
-        return envelope;
-    }
 }

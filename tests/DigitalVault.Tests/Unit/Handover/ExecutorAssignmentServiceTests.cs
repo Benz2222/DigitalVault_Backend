@@ -376,4 +376,62 @@ public sealed class ExecutorAssignmentServiceTests
         var openCaseEx = await Assert.ThrowsAsync<ConflictException>(() => sut.NominateAsync(1, new NominateExecutorRequest(21)));
         Assert.Equal("VAULT_INVALID_STATE", openCaseEx.Code);
     }
+
+    [Fact]
+    public async Task ClosedVault_BlocksNominateRevokeAcceptAndDecline_WithVaultClosed()
+    {
+        var (sut, assignments, vaults, _, _, _, _, _, _, clock) = CreateSut(currentUserId: 10);
+        vaults.Vaults[0].Status = VaultStatus.Closed;
+        assignments.Candidates.Add(new ExecutorCandidateSnapshot(
+            21, "Exec Two", "exec2@test.dev", UserStatus.Active, null, true, false, false, 0, false, false));
+
+        var nomEx = await Assert.ThrowsAsync<ConflictException>(() => sut.NominateAsync(1, new NominateExecutorRequest(21)));
+        Assert.Equal("VAULT_CLOSED", nomEx.Code);
+
+        var revEx = await Assert.ThrowsAsync<ConflictException>(() => sut.RevokeAsync(1));
+        Assert.Equal("VAULT_CLOSED", revEx.Code);
+
+        var (execSut, execAssignments, execVaults, _, _, _, _, _, _, execClock) = CreateSut(currentUserId: 20);
+        execVaults.Vaults[0].Status = VaultStatus.Closed;
+        execAssignments.Assignments.Add(new ExecutorAssignment
+        {
+            ExecutorAssignmentId = 50,
+            VaultId = 1,
+            ExecutorId = 20,
+            Status = ExecutorAssignmentStatus.Pending,
+            AssignmentMethod = ExecutorAssignmentMethod.OwnerNominated,
+            AssignedAt = execClock.UtcNow.AddDays(-1),
+            AcceptDeadline = execClock.UtcNow.AddDays(6),
+            Vault = execVaults.Vaults[0],
+        });
+
+        var accEx = await Assert.ThrowsAsync<ConflictException>(() => execSut.AcceptAssignmentAsync(50));
+        Assert.Equal("VAULT_CLOSED", accEx.Code);
+
+        var decEx = await Assert.ThrowsAsync<ConflictException>(() => execSut.DeclineAssignmentAsync(50, new DeclineAssignmentRequest("Closed")));
+        Assert.Equal("VAULT_CLOSED", decEx.Code);
+    }
+
+    [Fact]
+    public async Task GetEligibleExecutorsAsync_FiltersByOwnershipEligibilitySearchAndPaging()
+    {
+        var (sut, assignments, _, _, _, _, _, _, _, clock) = CreateSut(currentUserId: 10);
+        assignments.Candidates.AddRange(
+        [
+            new ExecutorCandidateSnapshot(10, "Owner Self", "owner@test.dev", UserStatus.Active, null, true, true, false, 0, false, false),
+            new ExecutorCandidateSnapshot(21, "Alice Tran", "alice@test.dev", UserStatus.Active, null, true, false, false, 1, false, false),
+            new ExecutorCandidateSnapshot(22, "Bob Nguyen", "bob@test.dev", UserStatus.Active, null, true, false, true, 0, false, false),
+            new ExecutorCandidateSnapshot(23, "Alice Le", "alice2@test.dev", UserStatus.Active, null, true, false, false, 0, false, false),
+            new ExecutorCandidateSnapshot(24, "Locked Exec", "locked@test.dev", UserStatus.Active, clock.UtcNow.AddHours(1), true, false, false, 0, false, false),
+            new ExecutorCandidateSnapshot(25, "Ended Exec", "ended@test.dev", UserStatus.Active, null, true, false, false, 0, true, false),
+        ]);
+
+        var page1 = await sut.GetEligibleExecutorsAsync(vaultId: 1, search: "alice", page: 1, pageSize: 1);
+        Assert.Equal(2, page1.TotalCount);
+        Assert.Single(page1.Items);
+        Assert.Equal(23, page1.Items[0].UserId);
+        Assert.Equal("Alice Le", page1.Items[0].FullName);
+
+        await Assert.ThrowsAsync<NotFoundException>(() => sut.GetEligibleExecutorsAsync(vaultId: 999, search: null, page: 1, pageSize: 20));
+    }
 }

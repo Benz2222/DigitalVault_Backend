@@ -24,11 +24,11 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         string executorToken,
         User beneficiary)
     {
-        var vault = await SeedDraftVaultAsync(owner.UserId, "Workflow Vault", [(beneficiary.UserId, 100.00m)]);
+        var vault = await SeedVaultAsync(owner.UserId, "Workflow Vault", [(beneficiary.UserId, 100.00m)]);
 
-        var actResp = await PostJsonAsync($"/api/v1/vaults/{vault.VaultId}/activate", null, ownerToken);
-        Assert.Equal(HttpStatusCode.OK, actResp.StatusCode);
-        var assignmentId = (await JsonAsync(actResp)).GetProperty("executorAssignmentId").GetInt32();
+        var nomResp = await PutJsonAsync($"/api/v1/vaults/{vault.VaultId}/executor", new { executorUserId = executor.UserId }, ownerToken);
+        Assert.Equal(HttpStatusCode.OK, nomResp.StatusCode);
+        var assignmentId = (await JsonAsync(nomResp)).GetProperty("assignmentId").GetInt32();
 
         var accResp = await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/accept", null, executorToken);
         Assert.Equal(HttpStatusCode.OK, accResp.StatusCode);
@@ -70,7 +70,8 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         var (vaultId, _, caseId, certId, _) = await SetupPendingLegalCaseAsync(owner, ownerToken, executor, executorToken, beneficiary);
 
         // 401 Unauthenticated
-        await AssertProblemAsync(await PostJsonAsync($"/api/v1/vaults/{vaultId}/activate"), 401, "UNAUTHENTICATED");
+        await AssertProblemAsync(await PutJsonAsync($"/api/v1/vaults/{vaultId}/executor", new { executorUserId = executor.UserId }), 401, "UNAUTHENTICATED");
+        await AssertProblemAsync(await GetAsync("/api/v1/owner/executors/eligible"), 401, "UNAUTHENTICATED");
         await AssertProblemAsync(await PostJsonAsync("/api/v1/owner/step-up/request"), 401, "UNAUTHENTICATED");
         await AssertProblemAsync(await GetAsync("/api/v1/executor/assignments"), 401, "UNAUTHENTICATED");
         await AssertProblemAsync(await GetAsync("/api/v1/legal/cases"), 401, "UNAUTHENTICATED");
@@ -81,7 +82,8 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         await AssertProblemAsync(await GetAsync("/api/v1/executor/assignments", ownerToken), 403, "FORBIDDEN");
         await AssertProblemAsync(await GetAsync("/api/v1/legal/cases", executorToken), 403, "FORBIDDEN");
         await AssertProblemAsync(await PostJsonAsync("/api/v1/owner/step-up/request", null, executorToken), 403, "FORBIDDEN");
-        await AssertProblemAsync(await PostJsonAsync($"/api/v1/vaults/{vaultId}/activate", null, verifierToken), 403, "FORBIDDEN");
+        await AssertProblemAsync(await GetAsync("/api/v1/owner/executors/eligible", executorToken), 403, "FORBIDDEN");
+        await AssertProblemAsync(await PutJsonAsync($"/api/v1/vaults/{vaultId}/executor", new { executorUserId = executor.UserId }, verifierToken), 403, "FORBIDDEN");
         await AssertProblemAsync(await PostJsonAsync($"/api/v1/legal/cases/{caseId}/approve", new { comment = "nope" }, executorToken), 403, "FORBIDDEN");
         await AssertProblemAsync(await PostJsonAsync($"/api/v1/legal/cases/{caseId}/documents/{certId}/verify-signature", null, ownerToken), 403, "FORBIDDEN");
         await AssertProblemAsync(await PostJsonAsync("/api/v1/beneficiary/inheritances/1/receipt", new { note = "x" }, executorToken), 403, "FORBIDDEN");
@@ -104,18 +106,17 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         var (ben1, _) = await SeedAndLoginAsync("Ben 1", "ben1", RoleNames.Beneficiary);
         var (ben2, ben2Token) = await SeedAndLoginAsync("Ben 2", "ben2", RoleNames.Beneficiary);
 
-        // Make exec2 ineligible on this vault or nominate exec1 so SetupPendingLegalCaseAsync assigns exec1 deterministically
-        var vault = await SeedDraftVaultAsync(owner1.UserId, "Owner1 Vault", [(ben1.UserId, 100.00m)]);
+        // Nominate exec1 deterministically on Active vault
+        var vault = await SeedVaultAsync(owner1.UserId, "Owner1 Vault", [(ben1.UserId, 100.00m)]);
         var nomResp = await PutJsonAsync($"/api/v1/vaults/{vault.VaultId}/executor", new { executorUserId = exec1.UserId }, owner1Token);
         Assert.Equal(HttpStatusCode.OK, nomResp.StatusCode);
-        var actResp = await PostJsonAsync($"/api/v1/vaults/{vault.VaultId}/activate", null, owner1Token);
-        Assert.Equal(HttpStatusCode.OK, actResp.StatusCode);
-        var assignmentId = (await JsonAsync(actResp)).GetProperty("executorAssignmentId").GetInt32();
+        var assignmentId = (await JsonAsync(nomResp)).GetProperty("assignmentId").GetInt32();
 
         // Exec2 cannot accept Exec1's assignment -> 404
         await AssertProblemAsync(await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/accept", null, exec2Token), 404, "NOT_FOUND");
-        // Owner2 cannot activate Owner1's vault -> 404
-        await AssertProblemAsync(await PostJsonAsync($"/api/v1/vaults/{vault.VaultId}/activate", null, owner2Token), 404, "NOT_FOUND");
+        // Owner2 cannot nominate executor or query eligible executors for Owner1's vault -> 404
+        await AssertProblemAsync(await PutJsonAsync($"/api/v1/vaults/{vault.VaultId}/executor", new { executorUserId = exec2.UserId }, owner2Token), 404, "NOT_FOUND");
+        await AssertProblemAsync(await GetAsync($"/api/v1/owner/executors/eligible?vaultId={vault.VaultId}", owner2Token), 404, "NOT_FOUND");
 
         Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/accept", null, exec1Token)).StatusCode);
         var openResp = await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/handover-cases", null, exec1Token);
@@ -294,6 +295,9 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
 
         var (vaultId, assignmentId, caseId, _, _) = await SetupPendingLegalCaseAsync(owner, ownerToken, executor, executorToken, ben);
 
+        // Seed ProofOfLife row via Owner confirm so halt resets it to Active
+        Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync("/api/v1/owner/proof-of-life/confirm", null, ownerToken)).StatusCode);
+
         // Request step-up OTP
         var stepUpResp = await PostJsonAsync("/api/v1/owner/step-up/request", null, ownerToken);
         Assert.Equal(HttpStatusCode.OK, stepUpResp.StatusCode);
@@ -354,14 +358,15 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         var (exec4, _) = await SeedAndLoginAsync("Exec 4", "exec4", RoleNames.Executor);
         var (ben, _) = await SeedAndLoginAsync("Ben", "ben", RoleNames.Beneficiary);
 
-        var vault = await SeedDraftVaultAsync(owner.UserId, "Timeout Vault", [(ben.UserId, 100.00m)]);
+        var vault = await SeedVaultAsync(owner.UserId, "Timeout Vault", [(ben.UserId, 100.00m)]);
+        Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync("/api/v1/owner/proof-of-life/confirm", null, ownerToken)).StatusCode);
 
-        // Activate vault -> randomly picks 1 of {exec1..exec4}
-        var actResp = await PostJsonAsync($"/api/v1/vaults/{vault.VaultId}/activate", null, ownerToken);
-        Assert.Equal(HttpStatusCode.OK, actResp.StatusCode);
-        var activated = await JsonAsync(actResp);
-        var firstAssignId = activated.GetProperty("executorAssignmentId").GetInt32();
-        var firstExecId = activated.GetProperty("assignedExecutorId").GetInt32();
+        // Nominate exec1 -> Pending assignment
+        var nomResp = await PutJsonAsync($"/api/v1/vaults/{vault.VaultId}/executor", new { executorUserId = exec1.UserId }, ownerToken);
+        Assert.Equal(HttpStatusCode.OK, nomResp.StatusCode);
+        var nominated = await JsonAsync(nomResp);
+        var firstAssignId = nominated.GetProperty("assignmentId").GetInt32();
+        var firstExecId = nominated.GetProperty("executorId").GetInt32();
 
         // Advance clock past 7-day accept SLA -> ProcessExpiredAssignmentsAsync expires firstAssign and randoms a replacement
         Time.Advance(TimeSpan.FromDays(7) + TimeSpan.FromMinutes(5));
@@ -395,7 +400,7 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         Time.Advance(TimeSpan.FromDays(121));
         using (var scope = Factory.Services.CreateScope())
         {
-            var polService = scope.ServiceProvider.GetRequiredService<IProofOfLifeService>();
+            var polService = scope.ServiceProvider.GetRequiredService<IProofOfLifeMonitorService>();
             var triggered = await polService.ProcessDueAsync();
             Assert.Equal(1, triggered);
         }
@@ -448,9 +453,9 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         var (executor, executorToken) = await SeedAndLoginAsync("Exec", "exec", RoleNames.Executor);
         var (ben, _) = await SeedAndLoginAsync("Ben", "ben", RoleNames.Beneficiary);
 
-        var vault = await SeedDraftVaultAsync(owner.UserId, "Upload Vault", [(ben.UserId, 100.00m)]);
-        var actResp = await PostJsonAsync($"/api/v1/vaults/{vault.VaultId}/activate", null, ownerToken);
-        var assignmentId = (await JsonAsync(actResp)).GetProperty("executorAssignmentId").GetInt32();
+        var vault = await SeedVaultAsync(owner.UserId, "Upload Vault", [(ben.UserId, 100.00m)]);
+        var nomResp = await PutJsonAsync($"/api/v1/vaults/{vault.VaultId}/executor", new { executorUserId = executor.UserId }, ownerToken);
+        var assignmentId = (await JsonAsync(nomResp)).GetProperty("assignmentId").GetInt32();
         Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/accept", null, executorToken)).StatusCode);
         var openResp = await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/handover-cases", null, executorToken);
         var caseId = (await JsonAsync(openResp)).GetProperty("caseId").GetInt32();
@@ -522,6 +527,102 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
 
             var sigCount = await db.DigitalSignatures.CountAsync(s => s.VerificationId == lv.VerificationId);
             Assert.Equal(lv.Status == LegalVerificationStatus.Approved ? 1 : 0, sigCount);
+        });
+    }
+
+    [Fact]
+    public async Task Owner_GetEligibleExecutors_FiltersByVaultSearchAndPaging_WithoutLeakingPii()
+    {
+        var (owner, ownerToken) = await SeedAndLoginAsync("Owner", "owner", RoleNames.Owner, RoleNames.Executor);
+        var (exec1, _) = await SeedAndLoginAsync("Alice Tran", "exec1", RoleNames.Executor);
+        var (exec2, _) = await SeedAndLoginAsync("Bob Nguyen", "exec2", RoleNames.Executor, RoleNames.Beneficiary);
+        var (exec3, _) = await SeedAndLoginAsync("Alice Le", "exec3", RoleNames.Executor);
+
+        var vault = await SeedVaultAsync(owner.UserId, "Eligibility Vault", [(exec2.UserId, 100.00m)]);
+
+        // Unfiltered with vaultId: excludes owner (even with Executor role) and exec2 (active beneficiary)
+        var allResp = await GetAsync($"/api/v1/owner/executors/eligible?vaultId={vault.VaultId}&page=1&pageSize=10", ownerToken);
+        Assert.Equal(HttpStatusCode.OK, allResp.StatusCode);
+        var allJson = await JsonAsync(allResp);
+        Assert.Equal(2, allJson.GetProperty("totalCount").GetInt32());
+        var ids = allJson.GetProperty("items").EnumerateArray().Select(e => e.GetProperty("userId").GetInt32()).ToList();
+        Assert.Contains(exec1.UserId, ids);
+        Assert.Contains(exec3.UserId, ids);
+        Assert.DoesNotContain(owner.UserId, ids);
+        Assert.DoesNotContain(exec2.UserId, ids);
+
+        foreach (var item in allJson.GetProperty("items").EnumerateArray())
+        {
+            Assert.False(item.TryGetProperty("email", out _));
+            Assert.False(item.TryGetProperty("phone", out _));
+        }
+
+        // Case-insensitive search + paging
+        var searchResp = await GetAsync($"/api/v1/owner/executors/eligible?vaultId={vault.VaultId}&search=ALICE&page=1&pageSize=1", ownerToken);
+        Assert.Equal(HttpStatusCode.OK, searchResp.StatusCode);
+        var searchJson = await JsonAsync(searchResp);
+        Assert.Equal(2, searchJson.GetProperty("totalCount").GetInt32());
+        Assert.Single(searchJson.GetProperty("items").EnumerateArray());
+        Assert.Equal("Alice Le", searchJson.GetProperty("items")[0].GetProperty("fullName").GetString());
+    }
+
+    [Fact]
+    public async Task ClosedVault_BlocksExecutorNominationAcceptanceAndCaseOpen_WithVaultClosed()
+    {
+        var (owner, ownerToken) = await SeedAndLoginAsync("Owner", "owner", RoleNames.Owner);
+        var (exec1, exec1Token) = await SeedAndLoginAsync("Exec 1", "exec1", RoleNames.Executor);
+        var (exec2, _) = await SeedAndLoginAsync("Exec 2", "exec2", RoleNames.Executor);
+        var (ben, _) = await SeedAndLoginAsync("Ben", "ben", RoleNames.Beneficiary);
+
+        var vault = await SeedVaultAsync(owner.UserId, "Closeable Vault", [(ben.UserId, 100.00m)]);
+        var nomResp = await PutJsonAsync($"/api/v1/vaults/{vault.VaultId}/executor", new { executorUserId = exec1.UserId }, ownerToken);
+        Assert.Equal(HttpStatusCode.OK, nomResp.StatusCode);
+        var assignmentId = (await JsonAsync(nomResp)).GetProperty("assignmentId").GetInt32();
+
+        // Owner soft-deletes (closes) the vault -> open executor assignment is also revoked
+        var deleteResp = await DeleteAsync($"/api/v1/vaults/{vault.VaultId}", ownerToken);
+        Assert.Equal(HttpStatusCode.NoContent, deleteResp.StatusCode);
+
+        await WithDbAsync(async db =>
+        {
+            var closedAssignment = await db.ExecutorAssignments.SingleAsync(a => a.ExecutorAssignmentId == assignmentId);
+            Assert.Equal(ExecutorAssignmentStatus.Revoked, closedAssignment.Status);
+            Assert.NotNull(closedAssignment.EndedAt);
+        });
+
+        // Executor cannot accept assignment & Owner cannot nominate another executor
+        await AssertProblemAsync(await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/accept", null, exec1Token), 409, "VAULT_CLOSED");
+        await AssertProblemAsync(await PutJsonAsync($"/api/v1/vaults/{vault.VaultId}/executor", new { executorUserId = exec2.UserId }, ownerToken), 409, "VAULT_CLOSED");
+    }
+
+    [Fact]
+    public async Task ProofOfLifeOverdue_OnActiveVaultWithoutExecutor_RandomlySelectsEligibleExecutor()
+    {
+        var (owner, ownerToken) = await SeedAndLoginAsync("Owner", "owner", RoleNames.Owner);
+        var (executor, _) = await SeedAndLoginAsync("Exec", "exec", RoleNames.Executor);
+        var (ben, _) = await SeedAndLoginAsync("Ben", "ben", RoleNames.Beneficiary);
+
+        var vault = await SeedVaultAsync(owner.UserId, "No-Executor Vault", [(ben.UserId, 100.00m)]);
+        Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync("/api/v1/owner/proof-of-life/confirm", null, ownerToken)).StatusCode);
+
+        Time.Advance(TimeSpan.FromDays(121));
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var polService = scope.ServiceProvider.GetRequiredService<IProofOfLifeMonitorService>();
+            var triggered = await polService.ProcessDueAsync();
+            Assert.Equal(1, triggered);
+        }
+
+        await WithDbAsync(async db =>
+        {
+            var req = await db.HandoverRequests.SingleAsync(r => r.VaultId == vault.VaultId);
+            Assert.Equal(HandoverRequestStatus.Pending_Executor, req.Status);
+            Assert.Equal(executor.UserId, req.ExecutorId);
+
+            var assignment = await db.ExecutorAssignments.SingleAsync(a => a.VaultId == vault.VaultId);
+            Assert.Equal(ExecutorAssignmentMethod.SystemRandom, assignment.AssignmentMethod);
+            Assert.Equal(1, assignment.CandidatePoolSize);
+            Assert.Equal(executor.UserId, assignment.ExecutorId);
         });
     }
 }

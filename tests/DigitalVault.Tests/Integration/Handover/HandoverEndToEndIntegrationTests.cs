@@ -12,17 +12,17 @@ namespace DigitalVault.Tests.Integration.Handover;
 
 /// <summary>
 /// Full HTTP end-to-end happy path for the handover lifecycle against PostgreSQL:
-/// Activate vault (random CSPRNG) -> Executor accept -> Open case (ExecutorReport) -> Upload death certificate
-/// (magic bytes + supersede) -> Submit -> Legal verify-signature (mock) + EXE-5 conversation -> Approve
-/// (real ECDSA P-256 + auto-release HANDOVER_CASES In_Progress) -> Beneficiary receipt (BEN-4) -> Auto Completed
-/// & Vault Closed -> Timeline & Audit logs.
+/// Active vault -> Owner queries eligible executors & nominates Executor -> Executor accepts -> Open case (ExecutorReport)
+/// -> Upload death certificate (STORED_FILES + magic bytes + supersede) -> Submit -> Legal verify-signature (mock)
+/// + EXE-5 conversation -> Approve (real ECDSA P-256 + auto-release HANDOVER_CASES In_Progress) -> Beneficiary receipt (BEN-4)
+/// -> Auto Completed & Vault Closed -> Timeline & Audit logs.
 /// </summary>
 public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBase
 {
     [Fact]
-    public async Task Given_ReadyDraftVault_When_FullHandoverLifecycleExecutedOverHttp_Then_CompletesClosesVaultAndAuditsEverything()
+    public async Task Given_ActiveVault_When_FullHandoverLifecycleExecutedOverHttp_Then_CompletesClosesVaultAndAuditsEverything()
     {
-        // 1. Seed accounts & Draft vault with 60% / 40% beneficiary allocations
+        // 1. Seed accounts & Active vault with 60% / 40% beneficiary allocations
         var (owner, ownerToken) = await SeedAndLoginAsync("Nguyen Van An", "owner", RoleNames.Owner);
         var (executor, executorToken) = await SeedAndLoginAsync("Le Hoang Cuong", "executor", RoleNames.Executor);
         var (verifier, verifierToken) = await SeedAndLoginAsync("Vo Thi Lan", "verifier", RoleNames.LegalVerifier);
@@ -30,33 +30,38 @@ public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBa
         var (ben2, ben2Token) = await SeedAndLoginAsync("Bui Thanh Thao", "ben2", RoleNames.Beneficiary);
         var (_, adminToken) = await SeedAndLoginAsync("System Admin", "admin", RoleNames.Admin);
 
-        var vault = await SeedDraftVaultAsync(
+        var vault = await SeedVaultAsync(
             owner.UserId,
             "An Primary Vault",
             [(ben1.UserId, 60.00m), (ben2.UserId, 40.00m)],
-            VaultStatus.Draft,
+            VaultStatus.Active,
             vaultInstructions: "Deliver hardware wallet seal to beneficiaries.",
             assetInstructions: "Unlock safe box #42.");
 
-        // 2. Owner activates vault -> randomly selects eligible Executor via CSPRNG
-        var activateResp = await PostJsonAsync($"/api/v1/vaults/{vault.VaultId}/activate", null, ownerToken);
-        Assert.Equal(HttpStatusCode.OK, activateResp.StatusCode);
-        var activated = await JsonAsync(activateResp);
-        Assert.Equal("Active", activated.GetProperty("status").GetString());
-        Assert.Equal(executor.UserId, activated.GetProperty("assignedExecutorId").GetInt32());
-        Assert.Equal("Pending", activated.GetProperty("executorAssignmentStatus").GetString());
-        var assignmentId = activated.GetProperty("executorAssignmentId").GetInt32();
+        // 2. Owner queries eligible executors and nominates Executor
+        var eligibleResp = await GetAsync($"/api/v1/owner/executors/eligible?vaultId={vault.VaultId}", ownerToken);
+        Assert.Equal(HttpStatusCode.OK, eligibleResp.StatusCode);
+        var eligibleJson = await JsonAsync(eligibleResp);
+        Assert.Equal(1, eligibleJson.GetProperty("totalCount").GetInt32());
+        var firstCandidate = eligibleJson.GetProperty("items")[0];
+        Assert.Equal(executor.UserId, firstCandidate.GetProperty("userId").GetInt32());
+        Assert.False(firstCandidate.TryGetProperty("email", out _));
+
+        var nominateResp = await PutJsonAsync(
+            $"/api/v1/vaults/{vault.VaultId}/executor",
+            new { executorUserId = executor.UserId },
+            ownerToken);
+        Assert.Equal(HttpStatusCode.OK, nominateResp.StatusCode);
+        var nominated = await JsonAsync(nominateResp);
+        Assert.Equal("Pending", nominated.GetProperty("status").GetString());
+        Assert.Equal("OwnerNominated", nominated.GetProperty("assignmentMethod").GetString());
+        Assert.Equal(executor.UserId, nominated.GetProperty("executorId").GetInt32());
+        var assignmentId = nominated.GetProperty("assignmentId").GetInt32();
 
         await WithDbAsync(async db =>
         {
             var assignment = await db.ExecutorAssignments.SingleAsync(a => a.ExecutorAssignmentId == assignmentId);
-            Assert.Equal(ExecutorAssignmentMethod.SystemRandom, assignment.AssignmentMethod);
-            Assert.Equal(1, assignment.CandidatePoolSize);
-
-            var pol = await db.ProofOfLives.SingleAsync(p => p.UserId == owner.UserId);
-            Assert.Equal(ProofOfLifeStatus.Active, pol.Status);
-            Assert.Equal(90, pol.FrequencyDays);
-            Assert.Equal(30, pol.GracePeriodDays);
+            Assert.Equal(ExecutorAssignmentMethod.OwnerNominated, assignment.AssignmentMethod);
         });
 
         // 3. Executor lists & accepts assignment
@@ -325,8 +330,7 @@ public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBa
 
         string[] expectedActions =
         [
-            AuditActions.VaultActivated,
-            AuditActions.ExecutorRandomAssigned,
+            AuditActions.ExecutorNominated,
             AuditActions.ExecutorAccepted,
             AuditActions.HandoverOpened,
             AuditActions.HandoverDeathCertificateUploaded,

@@ -4,6 +4,9 @@ public sealed record NominateExecutorRequest(int ExecutorUserId);
 
 public sealed record DeclineAssignmentRequest(string Reason);
 
+/// <summary>Publicly selectable executor candidate (no email or phone exposed).</summary>
+public sealed record EligibleExecutorDto(int UserId, string FullName);
+
 public sealed record ExecutorAssignmentDto(
     int AssignmentId,
     int VaultId,

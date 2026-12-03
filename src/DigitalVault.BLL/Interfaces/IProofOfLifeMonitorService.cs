@@ -1,6 +1,6 @@
 namespace DigitalVault.BLL.Interfaces;
 
-public interface IProofOfLifeService
+public interface IProofOfLifeMonitorService
 {
     Task<int> ProcessDueAsync(CancellationToken ct = default);
 }

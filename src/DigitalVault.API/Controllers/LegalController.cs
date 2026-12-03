@@ -1,6 +1,6 @@
 using DigitalVault.API.Authorization;
 using DigitalVault.API.Models;
-using DigitalVault.BLL.Common;
+using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.DTOs.Handover;
 using DigitalVault.BLL.DTOs.Legal;
 using DigitalVault.BLL.Interfaces;

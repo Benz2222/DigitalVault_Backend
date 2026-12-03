@@ -1,11 +1,9 @@
 using System.Text;
-using DigitalVault.BLL.Common;
 using DigitalVault.BLL.Exceptions;
 using DigitalVault.BLL.Rules;
 using DigitalVault.BLL.Workflow;
 using DigitalVault.DAL.Enums;
 using DigitalVault.DAL.Repositories.Interfaces;
-using DigitalVault.DAL.BlobStorage;
 
 namespace DigitalVault.Tests.Unit;
 
@@ -187,49 +185,5 @@ public sealed class HandoverFoundationUnitTests
         Assert.False(HandoverStateMachine.CanOpen(HandoverAction.VerifierApprove));
         var ex = Assert.Throws<ConflictException>(() => HandoverStateMachine.EnsureCanOpen(HandoverAction.VerifierApprove));
         Assert.Equal("HANDOVER_INVALID_STATE", ex.Code);
-    }
-
-    [Fact]
-    public async Task LocalHandoverBlobStorage_SavesReadsDeletes_AndBlocksTraversal()
-    {
-        var root = Path.Combine(Path.GetTempPath(), $"dv-storage-test-{Guid.NewGuid():N}");
-        try
-        {
-            var storage = new LocalHandoverBlobStorage(root);
-            var payload = new byte[] { 1, 2, 3, 4, 5 };
-
-            await using (var input = new MemoryStream(payload))
-            {
-                await storage.SaveAsync("handover/req1/blob.enc", input);
-            }
-
-            Assert.True(await storage.ExistsAsync("handover/req1/blob.enc"));
-
-            await using (var read = await storage.OpenReadAsync("handover/req1/blob.enc"))
-            using (var ms = new MemoryStream())
-            {
-                await read.CopyToAsync(ms);
-                Assert.Equal(payload, ms.ToArray());
-            }
-
-            Assert.True(await storage.TryDeleteAsync("handover/req1/blob.enc"));
-            Assert.False(await storage.ExistsAsync("handover/req1/blob.enc"));
-
-            await Assert.ThrowsAnyAsync<Exception>(() => storage.ExistsAsync("../escape.txt"));
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
-    }
-
-    [Fact]
-    public void PagedResult_ComputesTotalPages()
-    {
-        var page = new PagedResult<int>([1, 2], 1, 2, 5);
-        Assert.Equal(3, page.TotalPages);
     }
 }

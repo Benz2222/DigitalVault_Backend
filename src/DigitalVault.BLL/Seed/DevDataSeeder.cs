@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using DigitalVault.BLL.Common;
@@ -12,7 +11,7 @@ namespace DigitalVault.BLL.Seed;
 
 /// <summary>
 /// Idempotent development data seeder creating 9 sample accounts, ECDSA P-256 signing keys,
-/// 3 vaults (Active, Draft, Overdue Proof-of-Life), assets, encryption keys, 100% beneficiary allocations,
+/// 3 active vaults (including overdue Proof-of-Life), assets, encryption keys, 100% beneficiary allocations,
 /// and executor assignments.
 /// </summary>
 public sealed class DevDataSeeder : IDevDataSeeder
@@ -26,6 +25,7 @@ public sealed class DevDataSeeder : IDevDataSeeder
     private readonly IProofOfLifeRepository _proofOfLife;
     private readonly IPasswordService _passwords;
     private readonly IEncryptionService _encryption;
+    private readonly AssetSecretProtector _protector;
     private readonly ITransactionManager _tx;
     private readonly IClock _clock;
 
@@ -37,6 +37,7 @@ public sealed class DevDataSeeder : IDevDataSeeder
         IProofOfLifeRepository proofOfLife,
         IPasswordService passwords,
         IEncryptionService encryption,
+        AssetSecretProtector protector,
         ITransactionManager tx,
         IClock clock)
     {
@@ -47,6 +48,7 @@ public sealed class DevDataSeeder : IDevDataSeeder
         _proofOfLife = proofOfLife;
         _passwords = passwords;
         _encryption = encryption;
+        _protector = protector;
         _tx = tx;
         _clock = clock;
     }
@@ -101,7 +103,6 @@ public sealed class DevDataSeeder : IDevDataSeeder
                 ownerId: owner1.UserId,
                 vaultName: "Owner1 Primary Vault",
                 description: "Seeded active vault with encrypted crypto wallet asset and full 100% beneficiary allocation.",
-                status: VaultStatus.Active,
                 assetName: "Primary Hardware Wallet Backup",
                 assetType: "CryptoWallet",
                 samplePayloadJson: """{"wallet":"Hardware Seed","network":"Bitcoin","note":"Seed phrase stored in safe."}""",
@@ -111,12 +112,11 @@ public sealed class DevDataSeeder : IDevDataSeeder
                 assignedAt: now.AddDays(-10),
                 token);
 
-            // 2. Draft Vault (owner1) with 100% allocation, ready to activate / assign executor
+            // 2. Secondary Active Vault (owner1) with 100% allocation, ready for executor assignment
             await EnsureVaultAsync(
                 ownerId: owner1.UserId,
-                vaultName: "Owner1 Draft Vault",
-                description: "Seeded draft vault ready for activation and executor assignment.",
-                status: VaultStatus.Draft,
+                vaultName: "Owner1 Secondary Vault",
+                description: "Seeded active vault ready for executor assignment.",
                 assetName: "Cloud Password Manager Master",
                 assetType: "Account",
                 samplePayloadJson: """{"provider":"VaultPass","username":"owner1@digitalvault.dev","recoveryKey":"DEV-RECOVERY-KEY-002"}""",
@@ -131,7 +131,6 @@ public sealed class DevDataSeeder : IDevDataSeeder
                 ownerId: owner2.UserId,
                 vaultName: "Owner2 Overdue POL Vault",
                 description: "Seeded active vault whose owner Proof-of-Life has passed the 30-day grace period.",
-                status: VaultStatus.Active,
                 assetName: "Domain Registrar & Hosting",
                 assetType: "Account",
                 samplePayloadJson: """{"registrar":"ExampleDomains","account":"owner2-biz","authCode":"DEV-DOMAIN-9981"}""",
@@ -241,7 +240,6 @@ public sealed class DevDataSeeder : IDevDataSeeder
         int ownerId,
         string vaultName,
         string description,
-        VaultStatus status,
         string assetName,
         string assetType,
         string samplePayloadJson,
@@ -261,37 +259,41 @@ public sealed class DevDataSeeder : IDevDataSeeder
             OwnerId = ownerId,
             VaultName = vaultName,
             Description = description,
-            Status = status,
-            HandoverInstructionsEncrypted = _encryption.Encrypt(
-                Encoding.UTF8.GetBytes(sampleInstructions),
-                ownerId,
-                "vault-handover-instructions"),
+            Status = VaultStatus.Active,
         };
         _vaults.Add(vault);
         await _tx.SaveChangesAsync(ct);
 
-        var dek = RandomNumberGenerator.GetBytes(32);
+        var vaultPlaintext = Encoding.UTF8.GetBytes(sampleInstructions);
+        vault.HandoverInstructionsEncrypted = _encryption.Encrypt(vaultPlaintext, ownerId, $"vault-instructions:{vault.VaultId}");
+        CryptographicOperations.ZeroMemory(vaultPlaintext);
+
+        var asset = new DigitalAsset
+        {
+            VaultId = vault.VaultId,
+            AssetName = assetName,
+            AssetType = assetType,
+            Description = $"Seeded sample {assetType} asset.",
+            Status = AssetStatus.Active,
+        };
+        _vaults.AddAsset(asset);
+        await _tx.SaveChangesAsync(ct);
+
+        var dek = _protector.NewDataKey();
         try
         {
-            var asset = new DigitalAsset
-            {
-                VaultId = vault.VaultId,
-                AssetName = assetName,
-                AssetType = assetType,
-                Description = $"Seeded sample {assetType} asset.",
-                Status = AssetStatus.Active,
-                EncryptedPayload = EncryptWithDek(Encoding.UTF8.GetBytes(samplePayloadJson), dek, keyVersion: 1),
-                HandoverInstructionsEncrypted = EncryptWithDek(Encoding.UTF8.GetBytes(sampleInstructions), dek, keyVersion: 1),
-            };
-            _vaults.AddAsset(asset);
-            await _tx.SaveChangesAsync(ct);
+            var payloadBytes = Encoding.UTF8.GetBytes(samplePayloadJson);
+            var instrBytes = Encoding.UTF8.GetBytes(sampleInstructions);
+            asset.EncryptedPayload = _protector.Encrypt(dek, asset.AssetId, 1, payloadBytes);
+            asset.HandoverInstructionsEncrypted = _protector.EncryptInstructions(dek, asset.AssetId, 1, instrBytes);
+            CryptographicOperations.ZeroMemory(payloadBytes);
+            CryptographicOperations.ZeroMemory(instrBytes);
 
-            var wrappedDek = _encryption.Encrypt(dek, ownerId, $"asset-dek:{asset.AssetId}:v1");
             _vaults.AddEncryptionKey(new EncryptionKey
             {
                 AssetId = asset.AssetId,
-                EncryptedKey = wrappedDek,
-                Algorithm = "AES-256-GCM",
+                EncryptedKey = _protector.WrapDataKey(dek, ownerId, asset.AssetId),
+                Algorithm = AssetSecretProtector.Algorithm,
                 KeyVersion = 1,
                 Status = "Active",
             });
@@ -323,29 +325,7 @@ public sealed class DevDataSeeder : IDevDataSeeder
         }
         finally
         {
-            Array.Clear(dek);
+            CryptographicOperations.ZeroMemory(dek);
         }
-    }
-
-    /// <summary>Envelope format: formatVersion(1) | keyVersion(4) | nonce(12) | tag(16) | ciphertext.</summary>
-    private static byte[] EncryptWithDek(ReadOnlySpan<byte> plaintext, byte[] dek, int keyVersion)
-    {
-        const byte formatVersion = 1;
-        const int nonceSize = 12;
-        const int tagSize = 16;
-        const int headerSize = 1 + 4;
-
-        var envelope = new byte[headerSize + nonceSize + tagSize + plaintext.Length];
-        envelope[0] = formatVersion;
-        BinaryPrimitives.WriteInt32BigEndian(envelope.AsSpan(1, 4), keyVersion);
-
-        var nonce = envelope.AsSpan(headerSize, nonceSize);
-        var tag = envelope.AsSpan(headerSize + nonceSize, tagSize);
-        var ciphertext = envelope.AsSpan(headerSize + nonceSize + tagSize);
-        RandomNumberGenerator.Fill(nonce);
-
-        using var aes = new AesGcm(dek, tagSize);
-        aes.Encrypt(nonce, plaintext, ciphertext, tag, envelope.AsSpan(0, headerSize));
-        return envelope;
     }
 }

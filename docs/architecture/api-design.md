@@ -1,6 +1,6 @@
 # API Design — DigitalVault (Blueprint)
 
-> Trạng thái: **Approved — user chốt 01/12/2026** (Sprint 0). Chưa implement controller/API.
+> Trạng thái: **Approved — user chốt 01/12/2026** (Sprint 0). Đã implement: Auth, Me (§2–3) và Owner đợt 1–4 — Vault CRUD, Asset CRUD + secret, phân bổ, tài liệu đính kèm, hướng dẫn bàn giao, activity/access-log, proof-of-life và danh sách case của Owner (§5, §6, §7.1 — xem "Đã implement (Owner đợt 1)" cuối §7.1). Các phần còn lại chưa implement.
 
 ## 0. Vị trí trong kiến trúc 3-Layer
 
@@ -209,8 +209,8 @@ Auth công khai bổ sung: `POST /auth/login` và `POST /auth/google` trả **20
 | POST | `/owner/step-up/request` | Owner | Gửi OTP step-up cho luồng `halt` → `{ expiresAt }` |
 | POST | `/owner/handover-cases/{caseId}/halt` | Owner(own) | "Tôi vẫn còn sống" — cần step-up OTP; chỉ khi case **trước Approved** ⇒ Cancelled |
 | GET | `/owner/vaults/{vaultId}/access-log` | Owner(own) | **OWN-5** ai đã xem/tải gì trong kho (Executor, LegalVerifier, Beneficiary, Admin), phân trang, lọc thời gian |
-| PUT | `/vaults/{vaultId}/handover-instructions` | Owner(own) | **EXE-2** hướng dẫn bàn giao cho cả kho (mã hóa) |
-| PUT | `/vaults/{vaultId}/assets/{assetId}/handover-instructions` | Owner(own) | **EXE-2** hướng dẫn cho từng tài sản |
+| PUT | `/vaults/{vaultId}/handover-instructions` | Owner(own) | **EXE-2** hướng dẫn bàn giao cho cả kho (mã hóa); hợp đồng chi tiết ở §5 (đã implement đợt 2) |
+| PUT | `/vaults/{vaultId}/assets/{assetId}/handover-instructions` | Owner(own) | **EXE-2** hướng dẫn cho từng tài sản; hợp đồng chi tiết ở §6 (đã implement đợt 2) |
 | POST | `/vaults/{vaultId}/beneficiary-allocations` | Owner(own) | **OWN-2** chỉ định người thụ hưởng cho cả kho (nhóm tài sản): `{ email, percentage }` → tạo phân bổ cho mọi tài sản Active |
 
 **Rules:** `halt` là cơ chế chống khai tử sai/gian lận; sau `Approved` chỉ Admin xử lý. Owner **không** có endpoint upload giấy chứng tử.
@@ -219,48 +219,49 @@ Auth công khai bổ sung: `POST /auth/login` và `POST /auth/google` trả **20
 
 ## 5. Vault — `/api/v1/vaults`
 
-**Trách nhiệm:** CRUD vault, kích hoạt, chỉ định/thu hồi Executor.
-**Phụ thuộc:** Vaults, VaultKeys, DigitalAssets, AssetAllocations, ExecutorAssignments, ExecutorSelectionService, Notifications, AuditLog.
+**Trách nhiệm:** CRUD vault, chỉ định/thu hồi Executor.
+**Phụ thuộc:** Vaults, DigitalAssets, AssetAllocations, ExecutorAssignments, ExecutorSelectionService, Notifications, AuditLog.
 
 | Method | Path | Quyền | Mô tả |
 | --- | --- | --- | --- |
 | GET | `/vaults` | Owner | Vault của mình (phân trang, lọc status) |
-| POST | `/vaults` | Owner | `{ name, description }` → 201 (Status Draft, sinh DEK) |
-| GET | `/vaults/{vaultId}` | Owner(own) | Chi tiết + tóm tắt readiness |
+| POST | `/vaults` | Owner | `{ name, description }` → 201 (Status **Active** ngay, không có Draft) |
+| GET | `/vaults/{vaultId}` | Owner(own) | Chi tiết (kèm `handoverInstructions` đã giải mã, chỉ có ở detail, không có trong list) |
+| PUT | `/vaults/{vaultId}/handover-instructions` | Owner(own) | `{ instructions, version }` — đặt/xóa (null hoặc rỗng) hướng dẫn bàn giao ≤ 4000 ký tự, mã hóa; trả vault detail; audit `Vault.InstructionsUpdated` |
 | PUT | `/vaults/{vaultId}` | Owner(own) | `{ name, description, version }` |
-| DELETE | `/vaults/{vaultId}` | Owner(own) | Soft delete — chỉ khi Draft/Active và không có case mở |
+| DELETE | `/vaults/{vaultId}` | Owner(own) | Soft delete (Closed; asset, allocation, document Active → Revoked) — chỉ khi Active và không có hồ sơ bàn giao mở, ngược lại 409 |
 | GET | `/vaults/{vaultId}/readiness` | Owner(own) | Checklist: có asset, mỗi asset phân bổ đủ 100%, beneficiary có tài khoản Active, có executor |
-| POST | `/vaults/{vaultId}/activate` | Owner(own) | Draft → Active; **nếu chưa có Executor ⇒ random** |
 | GET | `/vaults/{vaultId}/executor` | Owner(own) | Assignment hiện tại + lịch sử |
 | PUT | `/vaults/{vaultId}/executor` | Owner(own) | `{ executorUserId }` — nominate (Method OwnerNominated, Status Pending) |
 | DELETE | `/vaults/{vaultId}/executor` | Owner(own) | Thu hồi; nếu vault Active ⇒ random người thay thế |
 
 **Business rules**
-- Activate yêu cầu: ≥1 asset Active, **mỗi asset Active có tổng phân bổ = 100%**, mọi beneficiary được phân bổ có tài khoản Active.
+- **Không có bước activate** (đã bỏ 03/12/2026): vault tạo ra là Active. Việc random Executor khi chưa có ai được chọn xảy ra **lúc mở hồ sơ bàn giao** (phần của Executor/handover), không phải lúc tạo vault. `readiness` chỉ là checklist tham khảo.
 - Executor nominate phải **eligible** (xem `handover-workflow.md` §4). Executor từ chối ⇒ Owner được thông báo; nếu sau `Executor.AcceptSlaDays` Owner không chọn người khác ⇒ random.
-- Vault `UnderHandover`/`Released`/`Closed` ⇒ chặn mọi sửa đổi (409).
+- Vault `UnderHandover`/`Released`/`Closed` hoặc có `HandoverRequest` đang mở ⇒ chặn mọi sửa đổi vault/asset/phân bổ (409 `VAULT_NOT_EDITABLE` / `HANDOVER_IN_PROGRESS`). `GET` vault Closed vẫn đọc được.
 
 ---
 
 ## 6. Assets — `/api/v1/vaults/{vaultId}/assets`
 
 **Trách nhiệm:** CRUD tài sản số, dữ liệu bí mật mã hóa, tài liệu đính kèm.
-**Phụ thuộc:** DigitalAssets, AssetDocuments, VaultKeys, IEncryptionService, IFileStorage, AuditLog.
+**Phụ thuộc:** DigitalAssets, AssetDocuments, EncryptionKeys, IEncryptionService, IFileStorage, AuditLog.
 
 | Method | Path | Quyền | Mô tả |
 | --- | --- | --- | --- |
 | GET | `/vaults/{vaultId}/assets` | Owner(own) | List (không có secret) |
-| POST | `/vaults/{vaultId}/assets` | Owner(own) | `{ name, category, description, secret: { ...fields } }` → secret mã hóa trước khi lưu |
-| GET | `/vaults/{vaultId}/assets/{assetId}` | Owner(own) | Metadata, `hasSecret`, allocations tóm tắt |
-| PUT | `/vaults/{vaultId}/assets/{assetId}` | Owner(own) | Cập nhật metadata/secret + `version` |
+| POST | `/vaults/{vaultId}/assets` | Owner(own) | `{ name, category, description, secret?: { ...fields }, beneficiaries?: [{ email, percentage }] }` → 201; secret mã hóa trước khi lưu; `beneficiaries` tạo phân bổ cùng lúc (tất cả hoặc không gì) |
+| GET | `/vaults/{vaultId}/assets/{assetId}` | Owner(own) | Metadata, `hasSecret`, `allocatedPercentage`, `allocations[]` Active (`allocationId, beneficiaryId, beneficiaryName, beneficiaryEmail, percentage, version`), `handoverInstructions` (đã giải mã, chỉ ở detail) |
+| PUT | `/vaults/{vaultId}/assets/{assetId}/handover-instructions` | Owner(own) | `{ instructions, version }` như của vault; mã hóa bằng DEK của asset (AAD riêng); trả asset detail; audit `Asset.InstructionsUpdated` |
+| PUT | `/vaults/{vaultId}/assets/{assetId}` | Owner(own) | `{ name, category, description, secret?, version }`; `secret` bỏ/null = giữ nguyên, object có trường = thay, object rỗng = xóa |
 | DELETE | `/vaults/{vaultId}/assets/{assetId}` | Owner(own) | Soft delete (thu hồi allocations) |
-| GET | `/vaults/{vaultId}/assets/{assetId}/secret` | Owner(own) + step-up | Giải mã secret; audit `Asset.SecretViewed` |
-| POST | `/vaults/{vaultId}/assets/{assetId}/documents` | Owner(own) | multipart `file` → metadata |
-| GET | `/vaults/{vaultId}/assets/{assetId}/documents` | Owner(own) | List metadata (không storageKey) |
-| GET | `/vaults/{vaultId}/assets/{assetId}/documents/{documentId}/content` | Owner(own) | Download (giải mã + kiểm SHA-256) |
-| DELETE | `/vaults/{vaultId}/assets/{assetId}/documents/{documentId}` | Owner(own) | Status Removed |
+| GET | `/vaults/{vaultId}/assets/{assetId}/secret` | Owner(own) | Giải mã secret `{ secret: {...} }`, **không cần step-up OTP** (user chốt 03/12/2026); audit `Asset.SecretViewed` trong cùng transaction; `Cache-Control: no-store` |
+| POST | `/vaults/{vaultId}/assets/{assetId}/documents` | Owner(own) | multipart `file` + `documentType` (Will|OwnershipProof|Other) → 201 metadata `{ id, assetId, fileName, documentType, contentType, sizeBytes, sha256, uploadedAt }`; rate limit `upload` (10/phút/user); audit `AssetDocument.Uploaded` |
+| GET | `/vaults/{vaultId}/assets/{assetId}/documents` | Owner(own) | List metadata của document Active (không storageKey), mảng thường không phân trang |
+| GET | `/vaults/{vaultId}/assets/{assetId}/documents/{documentId}/content` | Owner(own) | Download (giải mã + kiểm SHA-256); `Content-Disposition: attachment`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`; audit `AssetDocument.Downloaded` commit trước khi trả byte |
+| DELETE | `/vaults/{vaultId}/assets/{assetId}/documents/{documentId}` | Owner(own) | 204, soft delete (`Status = Revoked`, giữ blob); audit `AssetDocument.Removed` |
 
-**Rules:** asset phải thuộc vault trong route **và** vault thuộc actor (một query duy nhất scope cả hai). File ≤ 10 MB, allowlist PDF/PNG/JPEG/TXT, magic bytes khớp. Mọi thay đổi bị chặn khi vault đang bàn giao.
+**Rules:** asset phải thuộc vault trong route **và** vault thuộc actor (một query duy nhất scope cả hai). `category` ∈ BankAccount, Cryptocurrency, EmailAccount, SocialMedia, CloudStorage, Credential, Document, Other. `name` ≤ 100, `description` ≤ 1000 (văn bản thường, không nhập bí mật). `secret` là object chuỗi: ≤ 20 trường, tên ≤ 50, giá trị ≤ 4000 ký tự. Asset đã Revoked coi như không tồn tại (mọi endpoint trả 404, kể cả secret). File ≤ 10 MB, allowlist PDF/PNG/JPEG/TXT, magic bytes khớp. Mọi thay đổi bị chặn khi vault đang bàn giao.
 
 ---
 
@@ -276,7 +277,7 @@ Auth công khai bổ sung: `POST /auth/login` và `POST /auth/google` trả **20
 | GET | `/vaults/{vaultId}/beneficiaries` | Owner(own) | Những người đang có phân bổ Active trong kho (suy ra từ `BENEFICIARY_ASSIGNMENTS`) |
 | DELETE | `/vaults/{vaultId}/beneficiaries/{beneficiaryId}` | Owner(own) | Gỡ khỏi kho: mọi phân bổ của người đó trong kho → Revoked |
 | GET | `/vaults/{vaultId}/allocations` | Owner(own) | Ma trận asset × beneficiary + tổng % |
-| POST | `/vaults/{vaultId}/assets/{assetId}/allocations` | Owner(own) | `{ email, percentage }` — email phải thuộc tài khoản Active; server gán thêm role Beneficiary trong cùng transaction |
+| POST | `/vaults/{vaultId}/assets/{assetId}/allocations` | Owner(own) | `{ email, percentage }` → 201 `AllocationDto` — email phải thuộc tài khoản Active (đã xác minh email); server gán thêm role Beneficiary trong cùng transaction |
 | PUT | `/vaults/{vaultId}/allocations/{allocationId}` | Owner(own) | `{ percentage, version }` |
 | DELETE | `/vaults/{vaultId}/allocations/{allocationId}` | Owner(own) | Status Revoked |
 
@@ -298,6 +299,33 @@ Auth công khai bổ sung: `POST /auth/login` và `POST /auth/google` trả **20
 - Tổng % Active mỗi asset ≤ 100 (hai chữ số thập phân); beneficiary và asset cùng vault.
 - **Không có grant ⇒ không có dữ liệu tài sản**, bất kể có allocation hay không. Grant = dòng `HANDOVER_CASES` ở `In_Progress`/`Received`, chỉ có sau khi hồ sơ `Approved → In_Progress`; `{grantId}` trong route là `HandoverId`. Thu hồi quyền = `Cancelled`.
 - Mọi query bên Beneficiary lọc theo `BENEFICIARY_ASSIGNMENTS.BeneficiaryId = actor` và `HANDOVER_CASES.Status IN (In_Progress, Received)`.
+**Đã implement (Owner đợt 1, 03/12/2026):** Vault `GET/POST/GET{id}/PUT/DELETE`, Asset `GET list/POST/GET/PUT/DELETE/GET secret`, `POST .../allocations`. ID là số nguyên (route `{vaultId:int}`), `version` là Guid. Phân trang `page`/`pageSize` → `{ items, page, pageSize, totalCount }`; `GET /vaults?status=` mặc định ẩn vault Closed. Chưa làm: readiness, nominate/revoke executor.
+
+**Đã implement (Owner đợt 4, 03/12/2026):** (Phân trang như trên; actor lấy từ JWT.)
+- `GET /owner/proof-of-life` → `{ intervalDays, graceDays, lastConfirmedAt, nextDueAt, status }`; chưa có dòng nào ⇒ mặc định 90/30, hai mốc thời gian `null`, status `Active`, không ghi DB. `POST /owner/proof-of-life/confirm` (không body) → cùng shape; 409 `HANDOVER_IN_PROGRESS` nếu một kho của Owner đang có hồ sơ bàn giao mở (dừng hồ sơ là endpoint halt riêng, chưa làm). `PUT /owner/proof-of-life/settings { intervalDays 30-365, graceDays 7-90 }` → cùng shape (400 `VALIDATION_FAILED` nếu ngoài giới hạn); lần lưu đầu tiên khi chưa xác nhận bao giờ được tính là lần xác nhận đầu (tạo dòng, `lastConfirmedAt = now`). Audit `ProofOfLife.Confirmed` / `ProofOfLife.SettingsUpdated`.
+- `GET /me/activity?page&pageSize` → `{ items: [{ id, timestamp, action, entityType, entityId, result, ipAddress }], page, pageSize, totalCount }`, mới nhất trước, chỉ log của chính mình.
+- `GET /owner/vaults/{v}/access-log?from&to&page&pageSize` (OWN-5) → items `{ id, timestamp, action, entityType, entityId, result, actorUserId, actorName }`; gồm log của vault, asset (kể cả Revoked), document, allocation (khớp theo `EntityType` + id cùng loại); không có email/IP của người khác; `from > to` ⇒ 400; chưa gồm log executor/handover (tên entity type chưa chốt).
+- `GET /vaults/{v}/executor` → `{ current: {id, executorId, executorName, method, status, assignedAt, respondedAt, endedAt} | null, history: [...] }`.
+- `GET /owner/handover-cases` → items `{ id, vaultId, vaultName, requestType, status, initiatedAt, submittedAt, completedAt }` (id = `HandoverRequest`, không có tài liệu).
+
+**Đã implement (Owner đợt 3, 03/12/2026):** `GET /vaults/{v}/allocations` (mọi asset Active kèm allocation Active và `totalPercentage`, asset chưa phân bổ có total 0; kho Closed trả rỗng), `PUT /vaults/{v}/allocations/{id}` (`{percentage, version}` → `AllocationDto`), `DELETE` (204, Revoked, giữ role Beneficiary), `POST /vaults/{v}/beneficiary-allocations` (`{email, percentage}` → 201, mảng `{assetId, assetName, allocation}`; tất cả-hoặc-không; 422 `VAULT_HAS_NO_ASSETS`, 422 `ALLOCATION_EXCEEDS_100` nêu tên asset, 409 `DUPLICATE_BENEFICIARY`). Chưa làm: `GET/DELETE /vaults/{v}/beneficiaries`.
+
+| HTTP | `code` | Khi nào |
+| --- | --- | --- |
+| 400 | `VALIDATION_FAILED` | Sai độ dài/category/secret/percentage (>0, ≤100, tối đa 2 số lẻ), email trùng trong cùng request |
+| 404 | `NOT_FOUND` | Vault/asset không tồn tại, không thuộc Owner, asset không thuộc vault trong route, hoặc asset đã Revoked |
+| 409 | `VAULT_NOT_EDITABLE` | Vault Closed/UnderHandover/Released |
+| 409 | `HANDOVER_IN_PROGRESS` | Vault có `HandoverRequest` đang mở |
+| 409 | `CONCURRENCY_CONFLICT` | `version` cũ, hoặc hai request đồng thời sửa cùng vault/asset |
+| 409 | `DUPLICATE_BENEFICIARY` | Người đó đã có phân bổ Active cho asset |
+| 422 | `BENEFICIARY_NOT_ELIGIBLE` | Email không có tài khoản Active, hoặc người đó là Executor đang chờ/đang hoạt động của vault (cùng một thông báo) |
+| 422 | `CANNOT_ALLOCATE_TO_SELF` | Owner phân bổ cho chính mình |
+| 422 | `ALLOCATION_EXCEEDS_100` | Tổng phân bổ Active của asset > 100% |
+
+Serialize phân bổ đồng thời: mỗi lần thêm phân bổ làm đổi `ConcurrencyStamp` của asset, request thứ hai thua ⇒ 409.
+
+**Đã implement (Owner đợt 2, 03/12/2026):** 4 endpoint document + `PUT` handover-instructions của vault và asset (xem bảng §5, §6). Quy tắc document: tối đa **20 document Active/asset** (422 `DOCUMENT_LIMIT_REACHED`); file ≤ 10 MB (413 `PAYLOAD_TOO_LARGE`, request body giới hạn ~10,25 MB), không rỗng (400); allowlist PDF/PNG/JPEG/TXT kiểm bằng **đuôi file + magic bytes** (TXT: UTF-8 hợp lệ, không có NUL), sai → 415 `UNSUPPORTED_FILE_TYPE`; `contentType` do server quyết định (bỏ qua Content-Type client); tên file được làm sạch (bỏ đường dẫn, ký tự điều khiển, ≤ 255). SHA-256 của bản gốc lưu và kiểm khi tải. File mã hóa AES-256-GCM bằng DEK của asset (AAD gắn asset + key version + storage key), lưu ở bảng `STORED_FILES` qua `IFileStorage`; `AssetDocument.StoragePath` là khóa ngẫu nhiên, không bao giờ trả ra API. Xóa vault/asset ⇒ document Active → Revoked. Instructions: `{ instructions, version }`, null/rỗng = xóa, ≤ 4000 ký tự, version sai → 409 `CONCURRENCY_CONFLICT`; vault dùng `IEncryptionService` (purpose `vault-instructions:{vaultId}`), asset dùng DEK (AAD `...|instructions`). Mã audit: `AssetDocument.Uploaded/Downloaded/Removed`, `Vault.InstructionsUpdated`, `Asset.InstructionsUpdated`. DEK của asset được tạo ngay khi tạo asset (một lần trong transaction), nên các lần upload song song đầu tiên không còn tranh nhau tạo DEK; asset cũ chưa có DEK vẫn được tạo DEK ở lần dùng đầu, hai request đồng thời lúc đó vẫn có thể nhận 409 `DUPLICATE_DATA`. **Hạn mức dung lượng:** tổng `SizeBytes` của mọi document do Owner tải lên (kể cả đã Revoked, vì blob được giữ) cộng file mới tối đa **100 MB**; vượt ⇒ 422 `STORAGE_QUOTA_EXCEEDED` (race nhỏ được chấp nhận). Phân bổ: mỗi phân bổ tạo ra ghi một audit `Allocation.Created` (EntityType `BeneficiaryAssignment`, EntityId = assignment id), cả khi tạo asset kèm beneficiaries, thêm một phân bổ, hoặc phân bổ cả vault. `page` tối đa 100000, `pageSize` 1–100 (ngoài khoảng ⇒ 400).
+
 - **Đã chốt (02/12/2026):** không có bước thêm người thụ hưởng riêng và không có bảng người thụ hưởng theo kho. Owner chọn người bằng email ngay khi phân bổ; `{beneficiaryId}` trong route là `UserId`.
 
 ---
@@ -439,4 +467,4 @@ Nội dung thông báo không chứa dữ liệu nhạy cảm (không tên tài 
 
 ### Danh mục audit action tối thiểu
 
-`Auth.Registered`, `Auth.LoginSucceeded`, `Auth.LoginFailed`, `Auth.LockedOut`, `Auth.RefreshTokenReuseDetected`, `Auth.PasswordChanged`, `Auth.TwoFactorChanged`, `Vault.Created/Updated/Deleted/Activated`, `Asset.Created/Updated/Deleted/SecretViewed`, `AssetDocument.Uploaded/Removed/Downloaded`, `Beneficiary.Added/Removed`, `Allocation.Changed`, `Executor.Nominated/RandomAssigned/Accepted/Declined/Revoked/Reassigned`, `ProofOfLife.Confirmed/Warning/Triggered`, `Handover.Opened/Accepted/Halted/Cancelled`, `Handover.DeathCertificateUploaded`, `Handover.DocumentUploaded`, `Handover.Submitted`, `Legal.VerifierAssigned/Approved/Rejected/InfoRequested`, `Handover.Released/Completed`, `Beneficiary.AssetViewed/DocumentDownloaded/ReceiptConfirmed`, `Admin.UserCreated/RolesChanged/UserLocked/SettingChanged/CaseReassigned/CaseCancelled`.
+`Auth.Registered`, `Auth.LoginSucceeded`, `Auth.LoginFailed`, `Auth.LockedOut`, `Auth.RefreshTokenReuseDetected`, `Auth.PasswordChanged`, `Auth.TwoFactorChanged`, `Vault.Created/Updated/Deleted`, `Asset.Created/Updated/Deleted/SecretViewed`, `Vault.InstructionsUpdated`, `Asset.InstructionsUpdated`, `Allocation.Created/Updated/Revoked`, `AssetDocument.Uploaded/Removed/Downloaded`, `Beneficiary.Removed`, `ProofOfLife.SettingsUpdated`, `Executor.Nominated/RandomAssigned/Accepted/Declined/Revoked/Reassigned`, `ProofOfLife.Confirmed/Warning/Triggered`, `Handover.Opened/Accepted/Halted/Cancelled`, `Handover.DeathCertificateUploaded`, `Handover.DocumentUploaded`, `Handover.Submitted`, `Legal.VerifierAssigned/Approved/Rejected/InfoRequested`, `Handover.Released/Completed`, `Beneficiary.AssetViewed/DocumentDownloaded/ReceiptConfirmed`, `Admin.UserCreated/RolesChanged/UserLocked/SettingChanged/CaseReassigned/CaseCancelled`.

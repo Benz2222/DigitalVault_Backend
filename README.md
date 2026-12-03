@@ -48,7 +48,8 @@ Outside Development the API **refuses to start** unless these are set (user-secr
 `Smtp__Host`, `Smtp__Port`, `Smtp__UserName`, `Smtp__Password`, `Smtp__FromAddress`, and the encryption key
 `Encryption__CurrentKekVersion` + `Encryption__Keks__<version>` (base64 of exactly 32 random bytes, e.g. `openssl rand -base64 32`).
 Other knobs: `Cors__AllowedOrigins__0`, `RateLimiting__Auth__PermitLimit` / `RateLimiting__Otp__PermitLimit` (defaults 10 and 5 per
-minute per IP) and `RateLimiting__Sensitive__PermitLimit` (per signed-in user, for password/2FA changes).
+minute per IP), `RateLimiting__Sensitive__PermitLimit` (per signed-in user, for password/2FA changes) and
+`RateLimiting__Upload__PermitLimit` (per signed-in user, document uploads).
 
 ### Forgot password, profile, sessions, 2FA
 
@@ -139,4 +140,10 @@ Check in Supabase → Table Editor that the tables and the 5 `ROLES` rows exist.
 
   Back to the local database: `dotnet user-secrets clear --project src/DigitalVault.API`.
 - Containerised API: in `.env` set `API_CONNECTION_STRING=<connection string>` and `API_MIGRATE_ON_STARTUP=false`, then
-  `docker compose --profile api up --build`.
+  `docker compose --profile api up --build`. To keep the same KEK / OTP key across container restarts, also set
+  `Encryption__Keks__1` and `Otp__HashKey` in `.env` (passed to the container only when set; never leave them empty).
+
+**Important:** the KEK (`Encryption:Keks:<version>`) also protects asset secrets, uploaded documents and handover instructions,
+not just TOTP secrets. Anyone using the shared Supabase database must use the **same KEK** as the server that wrote the data,
+otherwise that data cannot be decrypted. For local development use the Docker database. Turn **Supabase's Data API off**
+(Project Settings → Data API) so the tables are not exposed over REST.

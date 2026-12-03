@@ -1,21 +1,22 @@
-using System.Buffers.Binary;
 using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using DigitalVault.BLL.Common;
 using DigitalVault.BLL.Configuration;
+using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.DTOs.Handover;
 using DigitalVault.BLL.Exceptions;
 using DigitalVault.BLL.Interfaces;
 using DigitalVault.BLL.Mapping;
 using DigitalVault.BLL.Rules;
+using DigitalVault.BLL.Security;
 using DigitalVault.BLL.Services.Auth;
 using DigitalVault.BLL.Services.Legal;
 using DigitalVault.BLL.Workflow;
 using DigitalVault.DAL.Entities;
 using DigitalVault.DAL.Enums;
+using DigitalVault.DAL.FileStore;
 using DigitalVault.DAL.Repositories.Interfaces;
-using DigitalVault.DAL.BlobStorage;
 using Microsoft.Extensions.Options;
 
 namespace DigitalVault.BLL.Services.Handover;
@@ -36,7 +37,8 @@ public sealed class HandoverService : IHandoverService
     private readonly IExecutorSelectionService _selection;
     private readonly ILegalVerifierAssignmentService _verifierAssignment;
     private readonly IEncryptionService _encryption;
-    private readonly IHandoverBlobStorage _fileStorage;
+    private readonly AssetSecretProtector _protector;
+    private readonly IFileStorage _files;
     private readonly INotificationService _notifications;
     private readonly IAuditService _audit;
     private readonly ITransactionManager _tx;
@@ -45,7 +47,6 @@ public sealed class HandoverService : IHandoverService
     private readonly IRandomProvider _random;
     private readonly IClock _clock;
     private readonly HandoverOptions _handoverOptions;
-    private readonly StorageOptions _storageOptions;
 
     public HandoverService(
         IHandoverRequestRepository handoverRequests,
@@ -57,7 +58,8 @@ public sealed class HandoverService : IHandoverService
         IExecutorSelectionService selection,
         ILegalVerifierAssignmentService verifierAssignment,
         IEncryptionService encryption,
-        IHandoverBlobStorage fileStorage,
+        AssetSecretProtector protector,
+        IFileStorage files,
         INotificationService notifications,
         IAuditService audit,
         ITransactionManager tx,
@@ -65,8 +67,7 @@ public sealed class HandoverService : IHandoverService
         ICurrentUser currentUser,
         IRandomProvider random,
         IClock clock,
-        IOptions<HandoverOptions> handoverOptions,
-        IOptions<StorageOptions> storageOptions)
+        IOptions<HandoverOptions> handoverOptions)
     {
         _handoverRequests = handoverRequests;
         _vaults = vaults;
@@ -77,7 +78,8 @@ public sealed class HandoverService : IHandoverService
         _selection = selection;
         _verifierAssignment = verifierAssignment;
         _encryption = encryption;
-        _fileStorage = fileStorage;
+        _protector = protector;
+        _files = files;
         _notifications = notifications;
         _audit = audit;
         _tx = tx;
@@ -86,7 +88,6 @@ public sealed class HandoverService : IHandoverService
         _random = random;
         _clock = clock;
         _handoverOptions = handoverOptions.Value;
-        _storageOptions = storageOptions.Value;
     }
 
     public async Task<HandoverCaseSummaryDto> OpenByExecutorAsync(int assignmentId, CancellationToken ct = default)
@@ -98,6 +99,13 @@ public sealed class HandoverService : IHandoverService
             var now = _clock.UtcNow;
             var assignment = await _assignments.GetByIdForExecutorAsync(assignmentId, actorId, token)
                 ?? throw new NotFoundException("The requested executor assignment was not found.");
+
+            if (assignment.Vault.Status == VaultStatus.Closed)
+            {
+                throw new ConflictException(
+                    "A handover case cannot be opened because this vault is closed.",
+                    "VAULT_CLOSED");
+            }
 
             if (assignment.Status != ExecutorAssignmentStatus.Active)
             {
@@ -128,6 +136,7 @@ public sealed class HandoverService : IHandoverService
             var handover = new HandoverRequest
             {
                 VaultId = assignment.VaultId,
+                Vault = assignment.Vault,
                 ExecutorId = actorId,
                 CaseNumber = caseNumber,
                 OpenedByUserId = actorId,
@@ -235,7 +244,7 @@ public sealed class HandoverService : IHandoverService
             ct: ct);
 
         var ownerId = handover.Vault.OwnerId;
-        var vaultInstructions = DecryptVaultInstructions(handover.Vault.HandoverInstructionsEncrypted, ownerId);
+        var vaultInstructions = DecryptVaultInstructions(handover.Vault.HandoverInstructionsEncrypted, ownerId, handover.VaultId);
 
         var casesByAssignmentId = handover.HandoverCases
             .GroupBy(c => c.AssignmentId)
@@ -326,6 +335,20 @@ public sealed class HandoverService : IHandoverService
             var handover = await _handoverRequests.GetByIdForExecutorAsync(caseId, actorId, token)
                 ?? throw new NotFoundException("The requested handover case was not found.");
 
+            if (handover.Vault.Status == VaultStatus.Closed)
+            {
+                throw new ConflictException(
+                    "This vault is closed and the handover case can no longer be accepted.",
+                    "VAULT_CLOSED");
+            }
+
+            if (handover.Vault.Status is not (VaultStatus.UnderHandover or VaultStatus.Active))
+            {
+                throw new ConflictException(
+                    $"The handover case cannot be accepted when the vault is in status '{handover.Vault.Status}'.",
+                    "VAULT_INVALID_STATE");
+            }
+
             var nextStatus = HandoverStateMachine.EnsureCanTransition(handover.Status, HandoverAction.ExecutorAccept);
 
             if (handover.ExecutorAcceptDeadline is not null && handover.ExecutorAcceptDeadline <= now)
@@ -409,6 +432,13 @@ public sealed class HandoverService : IHandoverService
                 ?? throw new NotFoundException("The requested handover case was not found.");
 
             HandoverStateMachine.EnsureCanTransition(handover.Status, HandoverAction.ExecutorDecline);
+
+            if (handover.Vault.Status == VaultStatus.Closed)
+            {
+                throw new ConflictException(
+                    "Cannot decline handover assignment because the vault is closed.",
+                    "VAULT_CLOSED");
+            }
 
             var openAssignment = await _assignments.GetOpenByVaultAsync(handover.VaultId, token);
             if (openAssignment is null || openAssignment.ExecutorId != actorId)
@@ -617,18 +647,8 @@ public sealed class HandoverService : IHandoverService
         var doc = await _handoverRequests.GetDocumentForRequestAsync(caseId, documentId, ct)
             ?? throw new NotFoundException("The requested handover document was not found.");
 
-        byte[] cipherBytes;
-        try
-        {
-            await using var stream = await _fileStorage.OpenReadAsync(doc.StoragePath, ct);
-            using var ms = new MemoryStream();
-            await stream.CopyToAsync(ms, ct);
-            cipherBytes = ms.ToArray();
-        }
-        catch (FileNotFoundException ex)
-        {
-            throw new DataStoreException(ex);
-        }
+        var cipherBytes = await _files.GetAsync(doc.StoragePath, ct)
+            ?? throw new DataStoreException();
 
         byte[] plainBytes;
         try
@@ -775,7 +795,6 @@ public sealed class HandoverService : IHandoverService
         HandoverStateMachine.EnsureCanTransition(preCheck.Status, HandoverAction.CompleteHandover);
 
         ValidatedFile? validatedReport = null;
-        string? storageKey = null;
         if (completionReport is not null)
         {
             validatedReport = await FileValidationRules.ValidateAndReadAsync(
@@ -783,126 +802,112 @@ public sealed class HandoverService : IHandoverService
                 completionReport.FileName,
                 completionReport.ContentType,
                 completionReport.Length,
-                _storageOptions.MaxFileSizeBytes,
+                FileValidationRules.DefaultMaxFileBytes,
                 ct);
-
-            var encryptedBytes = _encryption.Encrypt(validatedReport.Content, actorId, DocumentEncryptionPurpose);
-            storageKey = $"handover/{caseId}/{Guid.NewGuid():N}.bin";
-
-            await using var cipherStream = new MemoryStream(encryptedBytes, writable: false);
-            await _fileStorage.SaveAsync(storageKey, cipherStream, ct);
         }
 
-        try
+        var outcome = await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
         {
-            var outcome = await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
+            var now = _clock.UtcNow;
+            var handover = await _handoverRequests.GetByIdForExecutorAsync(caseId, actorId, token)
+                ?? throw new NotFoundException("The requested handover case was not found.");
+
+            var nextStatus = HandoverStateMachine.EnsureCanTransition(handover.Status, HandoverAction.CompleteHandover);
+
+            var fromStatus = handover.Status;
+            handover.Status = nextStatus;
+            handover.CompletedAt = now;
+            handover.Vault.Status = VaultStatus.Closed;
+
+            var openAssignment = await _assignments.GetOpenByVaultAsync(handover.VaultId, token);
+            if (openAssignment is not null)
             {
-                var now = _clock.UtcNow;
-                var handover = await _handoverRequests.GetByIdForExecutorAsync(caseId, actorId, token)
-                    ?? throw new NotFoundException("The requested handover case was not found.");
-
-                var nextStatus = HandoverStateMachine.EnsureCanTransition(handover.Status, HandoverAction.CompleteHandover);
-
-                var fromStatus = handover.Status;
-                handover.Status = nextStatus;
-                handover.CompletedAt = now;
-                handover.Vault.Status = VaultStatus.Closed;
-
-                var openAssignment = await _assignments.GetOpenByVaultAsync(handover.VaultId, token);
-                if (openAssignment is not null)
-                {
-                    openAssignment.Status = ExecutorAssignmentStatus.Completed;
-                    openAssignment.EndedAt = now;
-                    openAssignment.EndReason = "Handover completed.";
-                }
-
-                if (validatedReport is not null && storageKey is not null)
-                {
-                    var maxRound = await _legalVerifications.GetMaxRoundAsync(caseId, token);
-                    var reportDoc = new HandoverDocument
-                    {
-                        RequestId = caseId,
-                        DocumentType = HandoverDocumentType.CompletionReport,
-                        Status = HandoverDocumentStatus.Active,
-                        FileName = TextUtil.Truncate(validatedReport.SafeFileName, 255),
-                        FileType = validatedReport.ContentType,
-                        StoragePath = storageKey,
-                        IsEncrypted = true,
-                        Sha256 = validatedReport.Sha256Hex,
-                        SizeBytes = validatedReport.SizeBytes,
-                        ReviewRound = maxRound + 1,
-                        UploadedBy = actorId,
-                    };
-
-                    _handoverRequests.AddDocument(reportDoc);
-                    await _tx.SaveChangesAsync(token);
-
-                    _audit.Record(
-                        AuditActions.HandoverDocumentUploaded,
-                        actorId,
-                        AuditResults.Success,
-                        "HandoverDocument",
-                        reportDoc.HandoverDocumentId);
-                }
-
-                var note = TextUtil.TruncateOrNull(request.Note?.Trim(), 1000);
-                _handoverRequests.AddStatusHistory(new HandoverStatusHistory
-                {
-                    RequestId = handover.RequestId,
-                    FromStatus = fromStatus,
-                    ToStatus = nextStatus,
-                    Action = nameof(HandoverAction.CompleteHandover),
-                    ActorUserId = actorId,
-                    ActorRole = RoleNames.Executor,
-                    Reason = note ?? "Handover completed by executor.",
-                    OccurredAt = now,
-                });
-
-                _audit.Record(AuditActions.HandoverCompleted, actorId, AuditResults.Success, "HandoverRequest", handover.RequestId);
-                _audit.Record(AuditActions.VaultClosed, actorId, AuditResults.Success, "Vault", handover.VaultId);
-
-                var emails = new List<EmailMessage>();
-                var ownerMsg = $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been marked completed. The vault is now closed.";
-                _notifications.AddInApp(
-                    handover.Vault.OwnerId,
-                    "HandoverCompleted",
-                    "Handover completed",
-                    ownerMsg,
-                    "HandoverRequest",
-                    handover.RequestId);
-
-                if (!string.IsNullOrWhiteSpace(handover.Vault.Owner?.Email))
-                {
-                    emails.Add(_notifications.CreateEmail(
-                        handover.Vault.Owner.Email,
-                        $"Handover case {handover.CaseNumber} completed",
-                        ownerMsg));
-                }
-
-                _notifications.AddInApp(
-                    actorId,
-                    "HandoverCompleted",
-                    "Handover completed",
-                    $"You have completed handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}'.",
-                    "HandoverRequest",
-                    handover.RequestId);
-
-                await _tx.SaveChangesAsync(token);
-                return (Dto: handover.ToSummaryDto(), Emails: emails);
-            }, IsolationLevel.Serializable, ct));
-
-            EnqueueEmails(outcome.Emails);
-            return outcome.Dto;
-        }
-        catch
-        {
-            if (storageKey is not null)
-            {
-                await _fileStorage.TryDeleteAsync(storageKey, CancellationToken.None);
+                openAssignment.Status = ExecutorAssignmentStatus.Completed;
+                openAssignment.EndedAt = now;
+                openAssignment.EndReason = "Handover completed.";
             }
 
-            throw;
-        }
+            if (validatedReport is not null)
+            {
+                var storageKey = $"hc/{caseId}/{Guid.NewGuid():N}";
+                var encryptedBytes = _encryption.Encrypt(validatedReport.Content, actorId, DocumentEncryptionPurpose);
+                _files.Add(storageKey, encryptedBytes);
+
+                var maxRound = await _legalVerifications.GetMaxRoundAsync(caseId, token);
+                var reportDoc = new HandoverDocument
+                {
+                    RequestId = caseId,
+                    DocumentType = HandoverDocumentType.CompletionReport,
+                    Status = HandoverDocumentStatus.Active,
+                    FileName = TextUtil.Truncate(validatedReport.SafeFileName, 255),
+                    FileType = validatedReport.ContentType,
+                    StoragePath = storageKey,
+                    IsEncrypted = true,
+                    Sha256 = validatedReport.Sha256Hex,
+                    SizeBytes = validatedReport.SizeBytes,
+                    ReviewRound = maxRound + 1,
+                    UploadedBy = actorId,
+                };
+
+                _handoverRequests.AddDocument(reportDoc);
+                await _tx.SaveChangesAsync(token);
+
+                _audit.Record(
+                    AuditActions.HandoverDocumentUploaded,
+                    actorId,
+                    AuditResults.Success,
+                    "HandoverDocument",
+                    reportDoc.HandoverDocumentId);
+            }
+
+            var note = TextUtil.TruncateOrNull(request.Note?.Trim(), 1000);
+            _handoverRequests.AddStatusHistory(new HandoverStatusHistory
+            {
+                RequestId = handover.RequestId,
+                FromStatus = fromStatus,
+                ToStatus = nextStatus,
+                Action = nameof(HandoverAction.CompleteHandover),
+                ActorUserId = actorId,
+                ActorRole = RoleNames.Executor,
+                Reason = note ?? "Handover completed by executor.",
+                OccurredAt = now,
+            });
+
+            _audit.Record(AuditActions.HandoverCompleted, actorId, AuditResults.Success, "HandoverRequest", handover.RequestId);
+            _audit.Record(AuditActions.VaultClosed, actorId, AuditResults.Success, "Vault", handover.VaultId);
+
+            var emails = new List<EmailMessage>();
+            var ownerMsg = $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been marked completed. The vault is now closed.";
+            _notifications.AddInApp(
+                handover.Vault.OwnerId,
+                "HandoverCompleted",
+                "Handover completed",
+                ownerMsg,
+                "HandoverRequest",
+                handover.RequestId);
+
+            if (!string.IsNullOrWhiteSpace(handover.Vault.Owner?.Email))
+            {
+                emails.Add(_notifications.CreateEmail(
+                    handover.Vault.Owner.Email,
+                    $"Handover case {handover.CaseNumber} completed",
+                    ownerMsg));
+            }
+
+            _notifications.AddInApp(
+                actorId,
+                "HandoverCompleted",
+                "Handover completed",
+                $"You have completed handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}'.",
+                "HandoverRequest",
+                handover.RequestId);
+
+            await _tx.SaveChangesAsync(token);
+            return (Dto: handover.ToSummaryDto(), Emails: emails);
+        }, IsolationLevel.Serializable, ct));
+
+        EnqueueEmails(outcome.Emails);
+        return outcome.Dto;
     }
 
     public async Task<IReadOnlyList<CaseTimelineEntryDto>> GetTimelineAsync(int caseId, CancellationToken ct = default)
@@ -1176,71 +1181,59 @@ public sealed class HandoverService : IHandoverService
             request.FileName,
             request.ContentType,
             request.Length,
-            _storageOptions.MaxFileSizeBytes,
+            FileValidationRules.DefaultMaxFileBytes,
             ct);
 
-        var encryptedBytes = _encryption.Encrypt(validated.Content, actorId, DocumentEncryptionPurpose);
-        var storageKey = $"handover/{caseId}/{Guid.NewGuid():N}.bin";
-
-        await using (var cipherStream = new MemoryStream(encryptedBytes, writable: false))
+        return await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
         {
-            await _fileStorage.SaveAsync(storageKey, cipherStream, ct);
-        }
+            var handover = await _handoverRequests.GetByIdForExecutorAsync(caseId, actorId, token)
+                ?? throw new NotFoundException("The requested handover case was not found.");
 
-        try
-        {
-            return await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
+            HandoverStateMachine.EnsureCanUploadEvidence(handover.Status);
+
+            if (supersedeExistingDeathCertificate)
             {
-                var handover = await _handoverRequests.GetByIdForExecutorAsync(caseId, actorId, token)
-                    ?? throw new NotFoundException("The requested handover case was not found.");
-
-                HandoverStateMachine.EnsureCanUploadEvidence(handover.Status);
-
-                if (supersedeExistingDeathCertificate)
+                var existingActive = await _handoverRequests.GetActiveDeathCertificateAsync(caseId, token);
+                if (existingActive is not null)
                 {
-                    var existingActive = await _handoverRequests.GetActiveDeathCertificateAsync(caseId, token);
-                    if (existingActive is not null)
-                    {
-                        existingActive.Status = HandoverDocumentStatus.Superseded;
-                        // Must flush Superseded row out of UQ_HANDOVER_DOCUMENTS_RequestId_ActiveDeathCertificate before inserting.
-                        await _tx.SaveChangesAsync(token);
-                    }
+                    existingActive.Status = HandoverDocumentStatus.Superseded;
+                    // Must flush Superseded row out of UQ_HANDOVER_DOCUMENTS_RequestId_ActiveDeathCertificate before inserting.
+                    await _tx.SaveChangesAsync(token);
                 }
+            }
 
-                var maxRound = await _legalVerifications.GetMaxRoundAsync(caseId, token);
-                var doc = new HandoverDocument
-                {
-                    RequestId = caseId,
-                    DocumentType = documentType,
-                    Status = HandoverDocumentStatus.Active,
-                    FileName = TextUtil.Truncate(validated.SafeFileName, 255),
-                    FileType = validated.ContentType,
-                    StoragePath = storageKey,
-                    IsEncrypted = true,
-                    Sha256 = validated.Sha256Hex,
-                    SizeBytes = validated.SizeBytes,
-                    ReviewRound = maxRound + 1,
-                    UploadedBy = actorId,
-                };
+            var storageKey = $"hc/{caseId}/{Guid.NewGuid():N}";
+            var encryptedBytes = _encryption.Encrypt(validated.Content, actorId, DocumentEncryptionPurpose);
+            _files.Add(storageKey, encryptedBytes);
 
-                _handoverRequests.AddDocument(doc);
-                await _tx.SaveChangesAsync(token);
+            var maxRound = await _legalVerifications.GetMaxRoundAsync(caseId, token);
+            var doc = new HandoverDocument
+            {
+                RequestId = caseId,
+                DocumentType = documentType,
+                Status = HandoverDocumentStatus.Active,
+                FileName = TextUtil.Truncate(validated.SafeFileName, 255),
+                FileType = validated.ContentType,
+                StoragePath = storageKey,
+                IsEncrypted = true,
+                Sha256 = validated.Sha256Hex,
+                SizeBytes = validated.SizeBytes,
+                ReviewRound = maxRound + 1,
+                UploadedBy = actorId,
+            };
 
-                _audit.Record(
-                    auditAction,
-                    actorId,
-                    AuditResults.Success,
-                    "HandoverDocument",
-                    doc.HandoverDocumentId);
+            _handoverRequests.AddDocument(doc);
+            await _tx.SaveChangesAsync(token);
 
-                return doc.ToDto();
-            }, IsolationLevel.Serializable, ct));
-        }
-        catch
-        {
-            await _fileStorage.TryDeleteAsync(storageKey, CancellationToken.None);
-            throw;
-        }
+            _audit.Record(
+                auditAction,
+                actorId,
+                AuditResults.Success,
+                "HandoverDocument",
+                doc.HandoverDocumentId);
+
+            return doc.ToDto();
+        }, IsolationLevel.Serializable, ct));
     }
 
     private async Task EnsureExecutorStillEligibleAsync(
@@ -1268,7 +1261,7 @@ public sealed class HandoverService : IHandoverService
         return $"HC-{now:yyyy}-{Guid.NewGuid().ToString("N")[..12].ToUpperInvariant()}";
     }
 
-    private string? DecryptVaultInstructions(byte[]? encrypted, int ownerId)
+    private string? DecryptVaultInstructions(byte[]? encrypted, int ownerId, int vaultId)
     {
         if (encrypted is null || encrypted.Length == 0)
         {
@@ -1277,12 +1270,34 @@ public sealed class HandoverService : IHandoverService
 
         try
         {
-            var plain = _encryption.Decrypt(encrypted, ownerId, VaultInstructionsPurpose);
-            return Encoding.UTF8.GetString(plain);
+            var plain = _encryption.Decrypt(encrypted, ownerId, $"vault-instructions:{vaultId}");
+            try
+            {
+                return Encoding.UTF8.GetString(plain);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
         }
-        catch (CryptographicException ex)
+        catch (CryptographicException)
         {
-            throw new DataStoreException(ex);
+            try
+            {
+                var fallback = _encryption.Decrypt(encrypted, ownerId, VaultInstructionsPurpose);
+                try
+                {
+                    return Encoding.UTF8.GetString(fallback);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(fallback);
+                }
+            }
+            catch (CryptographicException ex)
+            {
+                throw new DataStoreException(ex);
+            }
         }
     }
 
@@ -1294,49 +1309,36 @@ public sealed class HandoverService : IHandoverService
             return null;
         }
 
-        const byte formatVersion = 1;
-        const int headerSize = 1 + 4;
-        const int nonceSize = 12;
-        const int tagSize = 16;
+        var encKey = asset.EncryptionKeys
+            .OrderByDescending(k => string.Equals(k.Status, "Active", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(k => k.KeyVersion)
+            .FirstOrDefault();
 
-        if (encrypted.Length >= headerSize + nonceSize + tagSize && encrypted[0] == formatVersion)
+        if (encKey is not null)
         {
-            var keyVersion = BinaryPrimitives.ReadInt32BigEndian(encrypted.AsSpan(1, 4));
-            var encKey = asset.EncryptionKeys
-                .Where(k => k.KeyVersion == keyVersion)
-                .OrderByDescending(k => string.Equals(k.Status, "Active", StringComparison.OrdinalIgnoreCase))
-                .FirstOrDefault();
-
-            if (encKey is not null)
+            byte[]? dek = null;
+            try
             {
-                byte[]? dek = null;
+                dek = _protector.UnwrapDataKey(encKey.EncryptedKey, ownerId, asset.AssetId);
+                var plaintext = _protector.DecryptInstructions(dek, asset.AssetId, encKey.KeyVersion, encrypted);
                 try
                 {
-                    dek = _encryption.Decrypt(
-                        encKey.EncryptedKey,
-                        ownerId,
-                        $"asset-dek:{asset.AssetId}:v{keyVersion}");
-
-                    var span = encrypted.AsSpan();
-                    var nonce = span.Slice(headerSize, nonceSize);
-                    var tag = span.Slice(headerSize + nonceSize, tagSize);
-                    var ciphertext = span[(headerSize + nonceSize + tagSize)..];
-                    var plaintext = new byte[ciphertext.Length];
-
-                    using var aes = new AesGcm(dek, tagSize);
-                    aes.Decrypt(nonce, ciphertext, tag, plaintext, span[..headerSize]);
                     return Encoding.UTF8.GetString(plaintext);
-                }
-                catch (CryptographicException ex)
-                {
-                    throw new DataStoreException(ex);
                 }
                 finally
                 {
-                    if (dek is not null)
-                    {
-                        Array.Clear(dek);
-                    }
+                    CryptographicOperations.ZeroMemory(plaintext);
+                }
+            }
+            catch (CryptographicException ex)
+            {
+                throw new DataStoreException(ex);
+            }
+            finally
+            {
+                if (dek is not null)
+                {
+                    CryptographicOperations.ZeroMemory(dek);
                 }
             }
         }
@@ -1344,7 +1346,14 @@ public sealed class HandoverService : IHandoverService
         try
         {
             var plain = _encryption.Decrypt(encrypted, ownerId, AssetInstructionsFallbackPurpose);
-            return Encoding.UTF8.GetString(plain);
+            try
+            {
+                return Encoding.UTF8.GetString(plain);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
         }
         catch (CryptographicException ex)
         {

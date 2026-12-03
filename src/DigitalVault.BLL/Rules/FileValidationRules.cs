@@ -1,5 +1,5 @@
-using System.Security.Cryptography;
 using DigitalVault.BLL.Exceptions;
+using DigitalVault.BLL.Services.Vaults;
 
 namespace DigitalVault.BLL.Rules;
 
@@ -10,14 +10,12 @@ public sealed record ValidatedFile(
     long SizeBytes,
     string Sha256Hex);
 
+/// <summary>Validation rules for handover evidence and death certificates (PDF, PNG, JPEG only).</summary>
 public static class FileValidationRules
 {
+    public const int DefaultMaxFileBytes = DocumentRules.MaxFileBytes;
     public const string FileTooLargeCode = "FILE_TOO_LARGE";
     public const string UnsupportedMediaTypeCode = "UNSUPPORTED_MEDIA_TYPE";
-
-    private static readonly byte[] PdfMagic = "%PDF-"u8.ToArray();
-    private static readonly byte[] PngMagic = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-    private static readonly byte[] JpegMagic = [0xFF, 0xD8, 0xFF];
 
     public static string ValidateMetadata(string? fileName, string? contentType, long declaredSizeBytes, long maxFileSizeBytes)
     {
@@ -61,28 +59,44 @@ public static class FileValidationRules
         return canonicalMime;
     }
 
-    public static bool MatchesMagicBytes(ReadOnlySpan<byte> content, string canonicalMimeType) => canonicalMimeType switch
+    public static bool MatchesMagicBytes(ReadOnlySpan<byte> content, string canonicalMimeType)
     {
-        "application/pdf" => content.Length >= PdfMagic.Length && content[..PdfMagic.Length].SequenceEqual(PdfMagic),
-        "image/png" => content.Length >= PngMagic.Length && content[..PngMagic.Length].SequenceEqual(PngMagic),
-        "image/jpeg" => content.Length >= JpegMagic.Length && content[..JpegMagic.Length].SequenceEqual(JpegMagic),
-        _ => false,
-    };
+        var probeName = canonicalMimeType switch
+        {
+            "application/pdf" => "file.pdf",
+            "image/png" => "file.png",
+            "image/jpeg" => "file.jpg",
+            _ => null,
+        };
 
-    public static string ComputeSha256Hex(ReadOnlySpan<byte> data)
-        => Convert.ToHexStringLower(SHA256.HashData(data));
+        if (probeName is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return DocumentRules.DetectContentType(probeName, content) == canonicalMimeType;
+        }
+        catch (UnsupportedMediaTypeException)
+        {
+            return false;
+        }
+    }
+
+    public static string ComputeSha256Hex(ReadOnlySpan<byte> data) => DocumentRules.Sha256Hex(data);
 
     public static async Task<ValidatedFile> ValidateAndReadAsync(
         Stream content,
         string? fileName,
         string? contentType,
         long declaredSizeBytes,
-        long maxFileSizeBytes,
+        long maxFileSizeBytes = DefaultMaxFileBytes,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(content);
 
-        var canonicalMime = ValidateMetadata(fileName, contentType, declaredSizeBytes, maxFileSizeBytes);
+        var declaredMime = ValidateMetadata(fileName, contentType, declaredSizeBytes, maxFileSizeBytes);
 
         // Read bounded by maxFileSizeBytes + 1 so spoofed Content-Length cannot bypass the size limit.
         using var buffer = new MemoryStream();
@@ -109,17 +123,25 @@ public static class FileValidationRules
         }
 
         var bytes = buffer.ToArray();
-        if (!MatchesMagicBytes(bytes, canonicalMime))
+        var safeName = DocumentRules.SanitizeFileName(fileName);
+        string detectedMime;
+        try
+        {
+            detectedMime = DocumentRules.DetectContentType(safeName, bytes);
+        }
+        catch (UnsupportedMediaTypeException ex)
+        {
+            throw new UnsupportedMediaTypeException(ex.Message, UnsupportedMediaTypeCode, ex);
+        }
+
+        if (detectedMime == "text/plain" || detectedMime != declaredMime)
         {
             throw new UnsupportedMediaTypeException(
-                "File signature does not match the declared file type.",
+                "Only PDF, PNG, and JPEG files are supported, and the file content must match its extension.",
                 UnsupportedMediaTypeCode);
         }
 
-        var safeName = Path.GetFileName(fileName!.Trim());
-        var sha256 = ComputeSha256Hex(bytes);
-
-        return new ValidatedFile(safeName, canonicalMime, bytes, bytes.LongLength, sha256);
+        return new ValidatedFile(safeName, detectedMime, bytes, bytes.LongLength, DocumentRules.Sha256Hex(bytes));
     }
 
     private static string NormalizeMime(string? contentType)

@@ -85,8 +85,8 @@ public sealed class RateLimitSettings
     /// <summary>Sensitive account changes (password, 2FA, sessions), counted per signed-in user.</summary>
     public RateLimitPolicySettings Sensitive { get; set; } = new() { PermitLimit = 10, WindowSeconds = 60 };
 
-    /// <summary>Document/evidence uploads, counted per signed-in user (20 requests/hour).</summary>
-    public RateLimitPolicySettings Upload { get; set; } = new() { PermitLimit = 20, WindowSeconds = 3600 };
+    /// <summary>Document uploads (each up to 10 MB), counted per signed-in user.</summary>
+    public RateLimitPolicySettings Upload { get; set; } = new() { PermitLimit = 10, WindowSeconds = 60 };
 }
 
 public sealed class RateLimitSettingsValidator : IValidateOptions<RateLimitSettings>
@@ -117,8 +117,7 @@ internal sealed class DevelopmentDefaults :
     IPostConfigureOptions<JwtOptions>,
     IPostConfigureOptions<OtpOptions>,
     IPostConfigureOptions<EmailOptions>,
-    IPostConfigureOptions<EncryptionOptions>,
-    IPostConfigureOptions<StorageOptions>
+    IPostConfigureOptions<EncryptionOptions>
 {
     private readonly IHostEnvironment _environment;
     private readonly ILogger<DevelopmentDefaults> _logger;
@@ -203,14 +202,6 @@ internal sealed class DevelopmentDefaults :
 
         options.Keks["1"] = key ?? Convert.ToBase64String(RandomNumberGenerator.GetBytes(EncryptionOptions.KeyBytes));
         options.CurrentKekVersion = 1;
-    }
-
-    public void PostConfigure(string? name, StorageOptions options)
-    {
-        if (_environment.IsDevelopment() && string.IsNullOrWhiteSpace(options.RootPath))
-        {
-            options.RootPath = Path.Combine(_environment.ContentRootPath, "App_Data", "storage");
-        }
     }
 
     private static string RandomKey() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));

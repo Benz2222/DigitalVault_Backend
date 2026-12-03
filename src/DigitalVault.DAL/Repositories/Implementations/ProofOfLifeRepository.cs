@@ -15,6 +15,12 @@ internal sealed class ProofOfLifeRepository : IProofOfLifeRepository
         _context = context;
     }
 
+    public Task<ProofOfLife?> GetAsync(int userId, CancellationToken ct = default)
+        => _context.ProofOfLives.AsNoTracking().FirstOrDefaultAsync(p => p.UserId == userId, ct);
+
+    public Task<ProofOfLife?> GetForUpdateAsync(int userId, CancellationToken ct = default)
+        => _context.ProofOfLives.FirstOrDefaultAsync(p => p.UserId == userId, ct);
+
     public Task<ProofOfLife?> GetByUserIdAsync(int userId, CancellationToken ct = default)
         => _context.ProofOfLives
             .Include(p => p.User)
@@ -70,5 +76,5 @@ internal sealed class ProofOfLifeRepository : IProofOfLifeRepository
             .ToListAsync(ct);
     }
 
-    public void Add(ProofOfLife proofOfLife) => _context.ProofOfLives.Add(proofOfLife);
+    public void Add(ProofOfLife row) => _context.ProofOfLives.Add(row);
 }
