@@ -2,6 +2,7 @@ using DigitalVault.API.Configuration;
 using DigitalVault.API.ExceptionHandling;
 using DigitalVault.API.Extensions;
 using DigitalVault.BLL;
+using DigitalVault.BLL.Interfaces;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
 
@@ -15,6 +16,7 @@ builder.Services.AddApiControllers();
 builder.Services.AddApiCors();
 builder.Services.AddApiRateLimiting();
 builder.Services.AddEmailDispatch();
+builder.Services.AddHandoverBackgroundJobs();
 builder.Services.AddApiSwagger();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
@@ -27,6 +29,13 @@ _ = RequireConnectionString(app.Configuration);
 if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
 {
     await app.Services.MigrateDatabaseAsync();
+}
+
+// Dev/demo convenience only: never runs outside Development.
+if (app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("Database:SeedDevData"))
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<IDevDataSeeder>().SeedAsync();
 }
 
 // Behind a platform proxy (e.g. Render + Cloudflare): take the client IP and scheme from the proxy. Must run first so

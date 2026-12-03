@@ -207,6 +207,7 @@ Auth công khai bổ sung: `POST /auth/login` và `POST /auth/google` trả **20
 | PUT | `/owner/proof-of-life/settings` | Owner | `{ intervalDays, graceDays }` trong giới hạn |
 | GET | `/owner/executors/eligible` | Owner | `?vaultId=&search=&page=` → `[{ userId, fullName, organization }]` (không email/phone) |
 | GET | `/owner/handover-cases` | Owner | Các case trên vault của mình (trạng thái, thời gian, không tài liệu) |
+| POST | `/owner/step-up/request` | Owner | Gửi OTP step-up cho luồng `halt` → `{ expiresAt }` |
 | POST | `/owner/handover-cases/{caseId}/halt` | Owner(own) | "Tôi vẫn còn sống" — cần step-up OTP; chỉ khi case **trước Approved** ⇒ Cancelled |
 | GET | `/owner/vaults/{vaultId}/access-log` | Owner(own) | **OWN-5** ai đã xem/tải gì trong kho (Executor, LegalVerifier, Beneficiary, Admin), phân trang, lọc thời gian |
 | PUT | `/vaults/{vaultId}/handover-instructions` | Owner(own) | **EXE-2** hướng dẫn bàn giao cho cả kho (mã hóa); hợp đồng chi tiết ở §5 (đã implement đợt 2) |
