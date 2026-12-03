@@ -1,3 +1,5 @@
+using DigitalVault.BLL.DTOs.Common;
+
 namespace DigitalVault.BLL.DTOs.Vaults;
 
 /// <summary>Name and description are plain text: never put secrets in them (secrets belong in an asset's <c>secret</c>).</summary>
@@ -11,6 +13,7 @@ public sealed record VaultDto(
     int Id,
     string Name,
     string? Description,
+    [property: ApiValues(ApiValueSets.VaultStatuses)]
     string Status,
     int AssetCount,
     DateTime CreatedAt,
@@ -22,6 +25,7 @@ public sealed record VaultDetailDto(
     int Id,
     string Name,
     string? Description,
+    [property: ApiValues(ApiValueSets.VaultStatuses)]
     string Status,
     int AssetCount,
     DateTime CreatedAt,

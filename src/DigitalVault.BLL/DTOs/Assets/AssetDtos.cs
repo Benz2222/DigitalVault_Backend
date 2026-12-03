@@ -1,3 +1,5 @@
+using DigitalVault.BLL.DTOs.Common;
+
 namespace DigitalVault.BLL.DTOs.Assets;
 
 /// <summary>Beneficiary share of one asset. <c>Percentage</c> is greater than 0 and at most 100 with at most 2 decimals.</summary>
@@ -10,6 +12,7 @@ public sealed record AllocationRequest(string Email, decimal Percentage);
 /// <param name="Beneficiaries">Optional allocations created together with the asset (all or nothing).</param>
 public sealed record CreateAssetRequest(
     string Name,
+    [property: ApiValues(ApiValueSets.AssetCategories)]
     string Category,
     string? Description,
     Dictionary<string, string>? Secret,
@@ -19,6 +22,7 @@ public sealed record CreateAssetRequest(
 /// <param name="Version">The value read from the asset; a stale version is rejected with 409.</param>
 public sealed record UpdateAssetRequest(
     string Name,
+    [property: ApiValues(ApiValueSets.AssetCategories)]
     string Category,
     string? Description,
     Dictionary<string, string>? Secret,
@@ -37,6 +41,7 @@ public sealed record AssetSummaryDto(
     int Id,
     int VaultId,
     string Name,
+    [property: ApiValues(ApiValueSets.AssetCategories)]
     string Category,
     string? Description,
     bool HasSecret,
@@ -50,6 +55,7 @@ public sealed record AssetDetailDto(
     int Id,
     int VaultId,
     string Name,
+    [property: ApiValues(ApiValueSets.AssetCategories)]
     string Category,
     string? Description,
     bool HasSecret,

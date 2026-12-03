@@ -142,8 +142,8 @@ public sealed class AuthFlowTests : AuthTestBase
     // ---------------- password policy ----------------
 
     [Theory]
-    [InlineData(19, false)]
-    [InlineData(20, true)]
+    [InlineData(11, false)]
+    [InlineData(12, true)]
     [InlineData(128, true)]
     [InlineData(129, false)]
     public async Task Given_PasswordLength_When_Register_Then_BoundaryEnforced(int length, bool accepted)
