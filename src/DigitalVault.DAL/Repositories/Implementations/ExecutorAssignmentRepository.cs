@@ -135,6 +135,56 @@ internal sealed class ExecutorAssignmentRepository : IExecutorAssignmentReposito
             .ToListAsync(ct);
     }
 
+    public async Task<PagedRows<EligibleExecutorRow>> GetEligibleExecutorsPageAsync(
+        int ownerId, int? vaultId, int maxActiveCases, DateTime now, string? search, int page, int pageSize, CancellationToken ct = default)
+    {
+        var query = _context.Users.AsNoTracking()
+            .Where(u => u.Status == UserStatus.Active
+                && u.UserId != ownerId
+                && u.Roles.Any(r => r.RoleName == ExecutorRoleName)
+                && (u.Authentication == null || u.Authentication.LockedUntil == null || u.Authentication.LockedUntil <= now)
+                && u.ExecutorAssignments.Count(ea =>
+                    ea.Status == ExecutorAssignmentStatus.Pending || ea.Status == ExecutorAssignmentStatus.Active) < maxActiveCases);
+
+        if (vaultId.HasValue)
+        {
+            var vid = vaultId.Value;
+            query = query.Where(u =>
+                !_context.BeneficiaryAssignments.Any(ba =>
+                    ba.Asset.VaultId == vid
+                    && ba.Status == BeneficiaryAssignmentStatus.Active
+                    && ba.BeneficiaryId == u.UserId)
+                && !_context.ExecutorAssignments.Any(ea =>
+                    ea.VaultId == vid
+                    && ea.ExecutorId == u.UserId
+                    && (ea.Status == ExecutorAssignmentStatus.Declined
+                        || ea.Status == ExecutorAssignmentStatus.Revoked
+                        || ea.Status == ExecutorAssignmentStatus.Replaced
+                        || ea.Status == ExecutorAssignmentStatus.Pending
+                        || ea.Status == ExecutorAssignmentStatus.Active)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var pattern = $"%{EscapeLike(search.Trim())}%";
+            query = query.Where(u => EF.Functions.ILike(u.FullName, pattern, "\\"));
+        }
+
+        var total = await query.CountAsync(ct);
+        var items = await query
+            .OrderBy(u => u.FullName)
+            .ThenBy(u => u.UserId)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(u => new EligibleExecutorRow(u.UserId, u.FullName))
+            .ToListAsync(ct);
+
+        return new PagedRows<EligibleExecutorRow>(items, total);
+    }
+
+    private static string EscapeLike(string value)
+        => value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
     public async Task<ExecutorCandidateSnapshot?> GetCandidateSnapshotAsync(
         int userId, int vaultId, DateTime now, CancellationToken ct = default)
     {

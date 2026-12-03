@@ -2,8 +2,16 @@ using DigitalVault.DAL.Entities;
 
 namespace DigitalVault.DAL.Repositories.Interfaces;
 
+/// <summary>Proof-of-life row of one user. Always scoped by the user id.</summary>
 public interface IProofOfLifeRepository
 {
+    /// <summary>Untracked row of the user, or null when the user never confirmed or saved settings.</summary>
+    Task<ProofOfLife?> GetAsync(int userId, CancellationToken ct = default);
+
+    /// <summary>Tracked row of the user, or null.</summary>
+    Task<ProofOfLife?> GetForUpdateAsync(int userId, CancellationToken ct = default);
+
+    /// <summary>Tracked row with User navigation loaded, or null.</summary>
     Task<ProofOfLife?> GetByUserIdAsync(int userId, CancellationToken ct = default);
 
     Task<ProofOfLife?> GetByUserIdReadOnlyAsync(int userId, CancellationToken ct = default);
@@ -15,5 +23,5 @@ public interface IProofOfLifeRepository
 
     Task<List<ProofOfLife>> GetOverdueForTriggerAsync(DateTime now, int batchSize, CancellationToken ct = default);
 
-    void Add(ProofOfLife proofOfLife);
+    void Add(ProofOfLife row);
 }

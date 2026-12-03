@@ -2,25 +2,6 @@ using Microsoft.Extensions.Options;
 
 namespace DigitalVault.BLL.Configuration;
 
-public sealed class StorageOptionsValidator : IValidateOptions<StorageOptions>
-{
-    public ValidateOptionsResult Validate(string? name, StorageOptions options)
-    {
-        var errors = new List<string>();
-        if (string.IsNullOrWhiteSpace(options.RootPath))
-        {
-            errors.Add("Storage:RootPath is required.");
-        }
-
-        if (options.MaxFileSizeBytes is < 1 or > 100L * 1024 * 1024)
-        {
-            errors.Add("Storage:MaxFileSizeBytes must be between 1 and 104857600 bytes.");
-        }
-
-        return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
-    }
-}
-
 public sealed class HandoverOptionsValidator : IValidateOptions<HandoverOptions>
 {
     public ValidateOptionsResult Validate(string? name, HandoverOptions options)

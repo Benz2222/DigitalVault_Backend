@@ -15,55 +15,44 @@ internal sealed class VaultRepository : IVaultRepository
         _context = context;
     }
 
-    public Task<Vault?> GetByIdAsync(int vaultId, CancellationToken ct = default)
-        => _context.DigitalVaults.FirstOrDefaultAsync(v => v.VaultId == vaultId, ct);
+    public async Task<PagedRows<VaultListItem>> GetPageAsync(
+        int ownerId, IReadOnlyCollection<VaultStatus> statuses, int page, int pageSize, CancellationToken ct = default)
+    {
+        var query = _context.DigitalVaults.AsNoTracking()
+            .Where(v => v.OwnerId == ownerId && statuses.Contains(v.Status));
+        var total = await query.CountAsync(ct);
+        var items = await Project(query
+                .OrderByDescending(v => v.CreatedAt).ThenByDescending(v => v.VaultId)
+                .Skip((page - 1) * pageSize).Take(pageSize))
+            .ToListAsync(ct);
+        return new PagedRows<VaultListItem>(items, total);
+    }
+
+    public Task<VaultListItem?> GetOwnedAsync(int vaultId, int ownerId, CancellationToken ct = default)
+        => Project(_context.DigitalVaults.AsNoTracking().Where(v => v.VaultId == vaultId && v.OwnerId == ownerId))
+            .FirstOrDefaultAsync(ct);
+
+    public Task<byte[]?> GetHandoverInstructionsAsync(int vaultId, int ownerId, CancellationToken ct = default)
+        => _context.DigitalVaults.AsNoTracking()
+            .Where(v => v.VaultId == vaultId && v.OwnerId == ownerId)
+            .Select(v => v.HandoverInstructionsEncrypted)
+            .FirstOrDefaultAsync(ct);
+
+    public Task<Vault?> GetOwnedForUpdateAsync(int vaultId, int ownerId, CancellationToken ct = default)
+        => _context.DigitalVaults.FirstOrDefaultAsync(v => v.VaultId == vaultId && v.OwnerId == ownerId, ct);
+
+    public Task<Vault?> GetOwnedWithOwnerAsync(int vaultId, int ownerId, CancellationToken ct = default)
+        => _context.DigitalVaults
+            .Include(v => v.Owner)
+            .FirstOrDefaultAsync(v => v.VaultId == vaultId && v.OwnerId == ownerId, ct);
 
     public Task<Vault?> GetByIdWithOwnerAsync(int vaultId, CancellationToken ct = default)
         => _context.DigitalVaults
             .Include(v => v.Owner)
             .FirstOrDefaultAsync(v => v.VaultId == vaultId, ct);
 
-    public Task<Vault?> GetByIdWithAssetsAsync(int vaultId, CancellationToken ct = default)
-        => _context.DigitalVaults
-            .Include(v => v.DigitalAssets)
-                .ThenInclude(a => a.BeneficiaryAssignments)
-            .FirstOrDefaultAsync(v => v.VaultId == vaultId, ct);
-
-    public Task<Vault?> GetOwnedAsync(int vaultId, int ownerId, CancellationToken ct = default)
-        => _context.DigitalVaults
-            .Include(v => v.Owner)
-            .FirstOrDefaultAsync(v => v.VaultId == vaultId && v.OwnerId == ownerId, ct);
-
-    public Task<Vault?> GetOwnedWithAssetsAndBeneficiariesAsync(int vaultId, int ownerId, CancellationToken ct = default)
-        => _context.DigitalVaults
-            .Include(v => v.Owner)
-            .Include(v => v.DigitalAssets)
-                .ThenInclude(a => a.BeneficiaryAssignments)
-                    .ThenInclude(ba => ba.Beneficiary)
-            .FirstOrDefaultAsync(v => v.VaultId == vaultId && v.OwnerId == ownerId, ct);
-
     public Task<Vault?> GetOwnedByNameAsync(int ownerId, string vaultName, CancellationToken ct = default)
         => _context.DigitalVaults.FirstOrDefaultAsync(v => v.OwnerId == ownerId && v.VaultName == vaultName, ct);
-
-    public async Task<(IReadOnlyList<Vault> Items, int TotalCount)> ListByOwnerAsync(
-        int ownerId, int page, int pageSize, CancellationToken ct = default)
-    {
-        var safePage = page < 1 ? 1 : page;
-        var safeSize = pageSize < 1 ? 20 : pageSize;
-
-        var query = _context.DigitalVaults.AsNoTracking()
-            .Where(v => v.OwnerId == ownerId);
-
-        var total = await query.CountAsync(ct);
-        var items = await query
-            .OrderByDescending(v => v.CreatedAt)
-            .ThenByDescending(v => v.VaultId)
-            .Skip((safePage - 1) * safeSize)
-            .Take(safeSize)
-            .ToListAsync(ct);
-
-        return (items, total);
-    }
 
     public Task<List<Vault>> GetActiveVaultsByOwnerAsync(int ownerId, CancellationToken ct = default)
         => _context.DigitalVaults
@@ -71,12 +60,6 @@ internal sealed class VaultRepository : IVaultRepository
             .Where(v => v.OwnerId == ownerId && v.Status == VaultStatus.Active)
             .OrderBy(v => v.VaultId)
             .ToListAsync(ct);
-
-    public Task<bool> HasActiveAssetsWithAllocationsAsync(int vaultId, CancellationToken ct = default)
-        => _context.DigitalAssets.AsNoTracking()
-            .AnyAsync(a => a.VaultId == vaultId
-                && a.Status == AssetStatus.Active
-                && a.BeneficiaryAssignments.Any(ba => ba.Status == BeneficiaryAssignmentStatus.Active), ct);
 
     public Task<List<BeneficiaryAssignment>> GetActiveAllocationsForVaultAsync(int vaultId, CancellationToken ct = default)
         => _context.BeneficiaryAssignments
@@ -88,6 +71,19 @@ internal sealed class VaultRepository : IVaultRepository
             .OrderBy(ba => ba.AssignmentId)
             .ToListAsync(ct);
 
+    public Task<bool> HasOpenHandoverAsync(int vaultId, CancellationToken ct = default)
+    {
+        var open = StatusSets.OpenHandoverRequest;
+        return _context.HandoverRequests.AsNoTracking().AnyAsync(r => r.VaultId == vaultId && open.Contains(r.Status), ct);
+    }
+
+    public Task<bool> IsOpenExecutorAsync(int vaultId, int userId, CancellationToken ct = default)
+    {
+        var open = StatusSets.OpenExecutorAssignment;
+        return _context.ExecutorAssignments.AsNoTracking()
+            .AnyAsync(e => e.VaultId == vaultId && e.ExecutorId == userId && open.Contains(e.Status), ct);
+    }
+
     public void Add(Vault vault) => _context.DigitalVaults.Add(vault);
 
     public void AddAsset(DigitalAsset asset) => _context.DigitalAssets.Add(asset);
@@ -96,8 +92,10 @@ internal sealed class VaultRepository : IVaultRepository
 
     public void AddBeneficiaryAssignment(BeneficiaryAssignment assignment) => _context.BeneficiaryAssignments.Add(assignment);
 
-    public void TouchConcurrency(Vault vault) => _context.TouchConcurrency(vault);
+    public void Touch(Vault vault) => _context.TouchConcurrency(vault);
 
-    public void SetExpectedConcurrencyStamp(Vault vault, Guid expectedStamp)
-        => _context.SetExpectedConcurrencyStamp(vault, expectedStamp);
+    private static IQueryable<VaultListItem> Project(IQueryable<Vault> query)
+        => query.Select(v => new VaultListItem(
+            v.VaultId, v.VaultName, v.Description, v.Status, v.CreatedAt, v.UpdatedAt, v.ConcurrencyStamp,
+            v.DigitalAssets.Count(a => a.Status == AssetStatus.Active)));
 }

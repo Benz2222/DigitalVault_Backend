@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using DigitalVault.BLL.Common;
 using DigitalVault.BLL.Configuration;
+using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.DTOs.Handover;
 using DigitalVault.BLL.DTOs.Legal;
 using DigitalVault.BLL.Exceptions;
@@ -13,8 +14,8 @@ using DigitalVault.BLL.Services.Auth;
 using DigitalVault.BLL.Workflow;
 using DigitalVault.DAL.Entities;
 using DigitalVault.DAL.Enums;
+using DigitalVault.DAL.FileStore;
 using DigitalVault.DAL.Repositories.Interfaces;
-using DigitalVault.DAL.BlobStorage;
 using Microsoft.Extensions.Options;
 
 namespace DigitalVault.BLL.Services.Legal;
@@ -35,7 +36,7 @@ public sealed class LegalReviewService : ILegalReviewService
     private readonly ISignatureService _signatureService;
     private readonly ICaseAccessService _caseAccess;
     private readonly IEncryptionService _encryption;
-    private readonly IHandoverBlobStorage _fileStorage;
+    private readonly IFileStorage _files;
     private readonly INotificationService _notifications;
     private readonly IAuditService _audit;
     private readonly ITransactionManager _tx;
@@ -52,7 +53,7 @@ public sealed class LegalReviewService : ILegalReviewService
         ISignatureService signatureService,
         ICaseAccessService caseAccess,
         IEncryptionService encryption,
-        IHandoverBlobStorage fileStorage,
+        IFileStorage files,
         INotificationService notifications,
         IAuditService audit,
         ITransactionManager tx,
@@ -68,7 +69,7 @@ public sealed class LegalReviewService : ILegalReviewService
         _signatureService = signatureService;
         _caseAccess = caseAccess;
         _encryption = encryption;
-        _fileStorage = fileStorage;
+        _files = files;
         _notifications = notifications;
         _audit = audit;
         _tx = tx;
@@ -602,18 +603,8 @@ public sealed class LegalReviewService : ILegalReviewService
         var doc = await _handoverRequests.GetDocumentForRequestAsync(caseId, documentId, ct)
             ?? throw new NotFoundException("The requested handover document was not found.");
 
-        byte[] cipherBytes;
-        try
-        {
-            await using var stream = await _fileStorage.OpenReadAsync(doc.StoragePath, ct);
-            using var ms = new MemoryStream();
-            await stream.CopyToAsync(ms, ct);
-            cipherBytes = ms.ToArray();
-        }
-        catch (FileNotFoundException ex)
-        {
-            throw new DataStoreException(ex);
-        }
+        var cipherBytes = await _files.GetAsync(doc.StoragePath, ct)
+            ?? throw new DataStoreException();
 
         byte[] plainBytes;
         try

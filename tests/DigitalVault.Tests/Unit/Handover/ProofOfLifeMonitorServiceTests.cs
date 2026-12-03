@@ -8,10 +8,10 @@ using Microsoft.Extensions.Options;
 
 namespace DigitalVault.Tests.Unit.Handover;
 
-public sealed class ProofOfLifeServiceTests
+public sealed class ProofOfLifeMonitorServiceTests
 {
     private static (
-        ProofOfLifeService Sut,
+        ProofOfLifeMonitorService Sut,
         FakeProofOfLifeRepository PolRepo,
         FakeVaultRepository Vaults,
         FakeHandoverRequestRepository Handovers,
@@ -48,7 +48,7 @@ public sealed class ProofOfLifeServiceTests
             clock,
             Options.Create(HandoverTestOptions.DefaultHandover));
 
-        var sut = new ProofOfLifeService(
+        var sut = new ProofOfLifeMonitorService(
             polRepo,
             vaults,
             handovers,

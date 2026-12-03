@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 
 namespace DigitalVault.BLL.Services.Handover;
 
-public sealed class OwnerHandoverService : IOwnerHandoverService
+public sealed class OwnerHaltService : IOwnerHaltService
 {
     private readonly IHandoverRequestRepository _handoverRequests;
     private readonly ILegalVerificationRepository _legalVerifications;
@@ -29,7 +29,7 @@ public sealed class OwnerHandoverService : IOwnerHandoverService
     private readonly IClock _clock;
     private readonly OtpOptions _otpOptions;
 
-    public OwnerHandoverService(
+    public OwnerHaltService(
         IHandoverRequestRepository handoverRequests,
         ILegalVerificationRepository legalVerifications,
         IProofOfLifeRepository proofOfLife,

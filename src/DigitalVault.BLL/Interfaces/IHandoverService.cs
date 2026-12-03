@@ -1,4 +1,4 @@
-using DigitalVault.BLL.Common;
+using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.DTOs.Handover;
 
 namespace DigitalVault.BLL.Interfaces;

@@ -1,6 +1,6 @@
 # Handover Workflow — DigitalVault
 
-> Trạng thái: **Approved — user chốt 01/12/2026** (Sprint 0). Quyết định đã được user duyệt (01/12/2026): random Executor **khi Owner kích hoạt vault**; LegalVerifier **do hệ thống phân công**.
+> Trạng thái: **Approved — user chốt 01/12/2026** (Sprint 0). Quyết định đã được user duyệt (01/12/2026): random Executor **khi mở hồ sơ bàn giao nếu Owner chưa chọn** (sửa 03/12/2026, không còn activate); LegalVerifier **do hệ thống phân công**.
 
 **Vị trí trong kiến trúc 3-Layer:** state machine (`HandoverStateMachine`), eligibility rules và random selection nằm ở **BLL** (`Workflow/`, `Rules/`, `Services/`); DAL chỉ cung cấp query (ví dụ danh sách ứng viên đã lọc theo điều kiện), lưu dữ liệu và đảm bảo constraint (filtered unique index, rowversion); API chỉ nhận request và gọi service.
 
@@ -24,12 +24,14 @@
 
 | Actor | Vai trò trong workflow |
 | --- | --- |
-| Owner | Chuẩn bị vault (asset, beneficiary, phân bổ), chỉ định Executor (tùy chọn), kích hoạt vault, xác nhận còn sống; có thể **halt** case trước khi Approved |
+| Owner | Chuẩn bị vault (asset, beneficiary, phân bổ), chỉ định Executor (tùy chọn; không có bước kích hoạt vault, vault tạo ra là `Active`), xác nhận còn sống; có thể **halt** case trước khi Approved |
 | Executor | Nhận phân công vault; báo tử/mở case; tiếp nhận case do hệ thống mở; **duy nhất** được nộp giấy chứng tử & bằng chứng; gửi thẩm định; hoàn tất |
 | LegalVerifier | Được hệ thống phân công; Approve / Reject / Request additional info |
 | Beneficiary | Liên kết tài khoản với lời mời; sau Released xem đúng phần được cấp; xác nhận đã nhận |
 | Admin | Reassign Executor/Verifier, cancel case (có lý do), cấu hình SLA |
 | System | Random Executor/Verifier, proof-of-life job, timeout job, tạo grants, thông báo |
+
+> Lưu ý cho người làm Executor: mở case hoặc chỉ định Executor phải đổi (touch) `ConcurrencyStamp` của vault và kiểm tra `Vault.Status`, để thao tác Owner đồng thời (sửa/đóng vault, thêm asset/phân bổ) xung đột (409) thay vì chạy song song.
 
 ## 2. Hai vòng đời liên quan
 
@@ -112,7 +114,7 @@ Một user **đủ điều kiện** làm Executor cho vault V khi **tất cả**
 6. Số assignment `PendingAcceptance`/`Active` hiện có < `MaxActiveCases` (profile, mặc định từ `Executor.MaxActiveCases`).
 7. Chưa từng `Declined`/`Revoked`/`Replaced` với chính vault V (tránh random lại người đã từ chối).
 
-Áp dụng **giống nhau** cho cả nominate của Owner (kiểm tra lại khi PUT) và random. Eligibility được **kiểm tra lại** tại các thời điểm quan trọng (activate, mở case, accept case); mất điều kiện ⇒ Replaced + random người mới.
+Áp dụng **giống nhau** cho cả nominate của Owner (kiểm tra lại khi PUT) và random. Eligibility được **kiểm tra lại** tại các thời điểm quan trọng (mở case, accept case); mất điều kiện ⇒ Replaced + random người mới.
 
 ### 4.2 Owner nominate
 
@@ -120,12 +122,12 @@ Một user **đủ điều kiện** làm Executor cho vault V khi **tất cả**
 
 ### 4.3 System random
 
-Kích hoạt khi: (a) Owner `activate` vault mà chưa có assignment hiệu lực; (b) Executor decline/quá SLA và Owner không chọn người khác trong `Executor.AcceptSlaDays`; (c) Owner thu hồi Executor khi vault Active; (d) case cần Executor mới; (e) Admin reassign không chỉ định người.
+Kích hoạt khi: (a) hồ sơ bàn giao được mở mà vault chưa có assignment hiệu lực (vault không còn bước activate, từ 03/12/2026); (b) Executor decline/quá SLA và Owner không chọn người khác trong `Executor.AcceptSlaDays`; (c) Owner thu hồi Executor khi vault Active; (d) case cần Executor mới; (e) Admin reassign không chỉ định người.
 
 Thuật toán (trong transaction `Serializable` hoặc `UPDLOCK` trên vault):
 
 1. Query tập ứng viên thỏa §4.1 (lọc ở DB), sắp theo `UserId` để ổn định.
-2. Nếu rỗng ⇒ **không tạo assignment**, ném `BusinessRuleException NO_ELIGIBLE_EXECUTOR` (422), notify Admin + Owner, audit `Executor.RandomAssignmentFailed`. Nếu đang activate ⇒ activate thất bại, vault giữ `Draft` (không có vault Active mà thiếu Executor). Nếu đang thay thế trong case ⇒ case giữ trạng thái hiện tại, Admin xử lý.
+2. Nếu rỗng ⇒ **không tạo assignment**, ném `BusinessRuleException NO_ELIGIBLE_EXECUTOR` (422), notify Admin + Owner, audit `Executor.RandomAssignmentFailed`. Nếu đang mở hồ sơ ⇒ hồ sơ không mở được qua đường tự động, notify Admin xử lý. Nếu đang thay thế trong case ⇒ case giữ trạng thái hiện tại, Admin xử lý.
 3. `index = IRandomProvider.NextInt(0, count)` (CSPRNG `RandomNumberGenerator.GetInt32`), chọn ứng viên.
 4. Tạo assignment `Method=SystemRandom`, `CandidatePoolSize=count`, `AssignedByUserId=null`, `Status=PendingAcceptance`.
 5. Audit `Executor.RandomAssigned` với `Details = { candidatePoolSize, selectedUserId, trigger }`; notify Executor & Owner.

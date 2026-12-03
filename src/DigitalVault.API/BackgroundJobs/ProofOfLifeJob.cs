@@ -29,7 +29,7 @@ public sealed class ProofOfLifeJob : BackgroundService
             try
             {
                 await using var scope = _scopeFactory.CreateAsyncScope();
-                var service = scope.ServiceProvider.GetRequiredService<IProofOfLifeService>();
+                var service = scope.ServiceProvider.GetRequiredService<IProofOfLifeMonitorService>();
                 var processed = await service.ProcessDueAsync(stoppingToken);
                 if (processed > 0)
                 {

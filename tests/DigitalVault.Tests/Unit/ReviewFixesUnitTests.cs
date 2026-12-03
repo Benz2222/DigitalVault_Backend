@@ -114,6 +114,9 @@ public sealed class EmailDispatchJobFixTests
 
 public sealed class GoogleTokenValidatorFixTests
 {
+    // Structurally valid (3 base64url segments, JSON object header/payload); the Google call itself is faked.
+    private const string WellFormedToken = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsifQ.eyJzdWIiOiIxIn0.c2ln";
+
     private static GoogleTokenValidator With(Func<string, GoogleJsonWebSignature.ValidationSettings, Task<GoogleJsonWebSignature.Payload>> call)
         => new(Options.Create(new GoogleOptions { ClientId = "client.apps.googleusercontent.com" }), call);
 
@@ -122,7 +125,7 @@ public sealed class GoogleTokenValidatorFixTests
     {
         var validator = With((_, _) => throw new TaskCanceledException("HttpClient timeout"));
 
-        var error = await Assert.ThrowsAsync<ServiceUnavailableException>(() => validator.ValidateAsync("token"));
+        var error = await Assert.ThrowsAsync<ServiceUnavailableException>(() => validator.ValidateAsync(WellFormedToken));
 
         Assert.Equal("GOOGLE_UNAVAILABLE", error.Code);
     }
@@ -132,7 +135,7 @@ public sealed class GoogleTokenValidatorFixTests
     {
         using var cts = new CancellationTokenSource();
         var validator = With((_, _) => Task.Delay(Timeout.Infinite, cts.Token).ContinueWith<GoogleJsonWebSignature.Payload>(_ => throw new TaskCanceledException()));
-        var pending = validator.ValidateAsync("token", cts.Token);
+        var pending = validator.ValidateAsync(WellFormedToken, cts.Token);
 
         await cts.CancelAsync();
 

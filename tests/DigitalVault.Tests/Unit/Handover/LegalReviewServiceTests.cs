@@ -12,41 +12,12 @@ using DigitalVault.BLL.Services.Common;
 using DigitalVault.BLL.Services.Legal;
 using DigitalVault.DAL.Entities;
 using DigitalVault.DAL.Enums;
-using DigitalVault.DAL.BlobStorage;
 using Microsoft.Extensions.Options;
 
 namespace DigitalVault.Tests.Unit.Handover;
 
 public sealed class LegalReviewServiceTests
 {
-    private sealed class InMemoryFileStorage : IHandoverBlobStorage
-    {
-        public Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
-
-        public async Task SaveAsync(string storageKey, Stream encryptedContent, CancellationToken ct = default)
-        {
-            using var ms = new MemoryStream();
-            await encryptedContent.CopyToAsync(ms, ct);
-            Files[storageKey] = ms.ToArray();
-        }
-
-        public Task<Stream> OpenReadAsync(string storageKey, CancellationToken ct = default)
-        {
-            if (!Files.TryGetValue(storageKey, out var bytes))
-            {
-                throw new FileNotFoundException("Not found", storageKey);
-            }
-
-            Stream stream = new MemoryStream(bytes, writable: false);
-            return Task.FromResult(stream);
-        }
-
-        public Task<bool> TryDeleteAsync(string storageKey, CancellationToken ct = default)
-            => Task.FromResult(Files.Remove(storageKey));
-
-        public Task<bool> ExistsAsync(string storageKey, CancellationToken ct = default)
-            => Task.FromResult(Files.ContainsKey(storageKey));
-    }
 
     private static (
         LegalReviewService Sut,
@@ -291,10 +262,12 @@ public sealed class LegalReviewServiceTests
         var (vault, req, verification, _, cert) = SeedPendingLegalCase(
             vaults, handovers, verifications, assignments, storage, encryption, clock.UtcNow);
 
+        var releaseStampApplied = false;
         tx.OnSaveChanges = () =>
         {
-            if (req.Status == HandoverRequestStatus.In_Progress)
+            if (!releaseStampApplied && req.Status == HandoverRequestStatus.In_Progress)
             {
+                releaseStampApplied = true;
                 req.ConcurrencyStamp = Guid.NewGuid();
             }
         };

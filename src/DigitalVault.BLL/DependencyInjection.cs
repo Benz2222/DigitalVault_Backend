@@ -10,8 +10,9 @@ using DigitalVault.BLL.Services.Common;
 using DigitalVault.BLL.Services.Executor;
 using DigitalVault.BLL.Services.Handover;
 using DigitalVault.BLL.Services.Legal;
+using DigitalVault.BLL.Services.Owner;
+using DigitalVault.BLL.Services.Vaults;
 using DigitalVault.DAL;
-using DigitalVault.DAL.BlobStorage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -63,11 +64,25 @@ public static class DependencyInjection
         services.AddScoped<ITwoFactorService, TwoFactorService>();
         services.AddScoped<ITokenValidationService, TokenValidationService>();
         services.AddScoped<INotificationService, NotificationService>();
+
+        // Owner & Vaults
+        services.AddSingleton<AssetSecretProtector>();
+        services.AddScoped<AssetKeyProvider>();
+        services.AddScoped<VaultChangeGuard>();
+        services.AddScoped<IDocumentService, DocumentService>();
+        services.AddScoped<BeneficiaryAllocator>();
+        services.AddScoped<IVaultService, VaultService>();
+        services.AddScoped<IAssetService, AssetService>();
+        services.AddScoped<IAllocationService, AllocationService>();
+        services.AddScoped<IProofOfLifeService, ProofOfLifeService>();
+        services.AddScoped<IActivityService, ActivityService>();
+        services.AddScoped<IOwnerHandoverService, OwnerHandoverService>();
+
+        // Executor, Legal & Handover
         services.AddScoped<IExecutorSelectionService, ExecutorSelectionService>();
         services.AddScoped<IExecutorService, ExecutorAssignmentService>();
-        services.AddScoped<IVaultActivationService, VaultActivationService>();
-        services.AddScoped<IProofOfLifeService, ProofOfLifeService>();
-        services.AddScoped<IOwnerHandoverService, OwnerHandoverService>();
+        services.AddScoped<IProofOfLifeMonitorService, ProofOfLifeMonitorService>();
+        services.AddScoped<IOwnerHaltService, OwnerHaltService>();
         services.AddScoped<IBeneficiaryReceiptService, BeneficiaryReceiptService>();
         services.AddScoped<ICaseAccessService, CaseAccessService>();
         services.AddScoped<ILegalVerifierAssignmentService, LegalVerifierAssignmentService>();
@@ -77,8 +92,6 @@ public static class DependencyInjection
         services.AddScoped<IHandoverService, HandoverService>();
         services.AddScoped<IHandoverConversationService, HandoverConversationService>();
         services.AddScoped<IDevDataSeeder, DevDataSeeder>();
-        services.AddSingleton<IHandoverBlobStorage>(sp =>
-            new LocalHandoverBlobStorage(sp.GetRequiredService<IOptions<StorageOptions>>().Value.RootPath));
 
         return services;
     }

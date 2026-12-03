@@ -4,6 +4,7 @@ using DigitalVault.BLL.Configuration;
 using DigitalVault.BLL.Interfaces;
 using DigitalVault.DAL.Entities;
 using DigitalVault.DAL.Enums;
+using DigitalVault.DAL.FileStore;
 using DigitalVault.DAL.Repositories.Interfaces;
 
 namespace DigitalVault.Tests.Unit.Handover;
@@ -98,8 +99,8 @@ internal sealed class FakeAuditService : IAuditService
 
     public List<Entry> Entries { get; } = [];
 
-    public void Record(string action, int? userId, bool success, int? entityId = null)
-        => Record(action, userId, success ? "Success" : "Failure", entityId is null ? null : "User", entityId);
+    public void Record(string action, int? userId, bool success, int? entityId = null, string? entityType = null)
+        => Record(action, userId, success ? "Success" : "Failure", entityId is null ? null : entityType ?? "User", entityId);
 
     public void Record(string action, int? userId, string result, string? entityType, int? entityId)
         => Entries.Add(new Entry(action, userId, result, entityType, entityId));
@@ -155,36 +156,47 @@ internal sealed class FakeVaultRepository : IVaultRepository
     public List<EncryptionKey> Keys { get; } = [];
     public List<BeneficiaryAssignment> Allocations { get; } = [];
 
-    public Task<Vault?> GetByIdAsync(int vaultId, CancellationToken ct = default)
-        => Task.FromResult(Vaults.FirstOrDefault(v => v.VaultId == vaultId));
+    public Task<PagedRows<VaultListItem>> GetPageAsync(
+        int ownerId, IReadOnlyCollection<VaultStatus> statuses, int page, int pageSize, CancellationToken ct = default)
+    {
+        var filtered = Vaults.Where(v => v.OwnerId == ownerId && statuses.Contains(v.Status)).ToList();
+        var items = filtered
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(v => new VaultListItem(
+                v.VaultId, v.VaultName, v.Description, v.Status, v.CreatedAt, v.UpdatedAt, v.ConcurrencyStamp,
+                v.DigitalAssets.Count(a => a.Status == AssetStatus.Active)))
+            .ToList();
+        return Task.FromResult(new PagedRows<VaultListItem>(items, filtered.Count));
+    }
+
+    public Task<VaultListItem?> GetOwnedAsync(int vaultId, int ownerId, CancellationToken ct = default)
+    {
+        var v = Vaults.FirstOrDefault(x => x.VaultId == vaultId && x.OwnerId == ownerId);
+        return Task.FromResult(v is null
+            ? null
+            : new VaultListItem(
+                v.VaultId, v.VaultName, v.Description, v.Status, v.CreatedAt, v.UpdatedAt, v.ConcurrencyStamp,
+                v.DigitalAssets.Count(a => a.Status == AssetStatus.Active)));
+    }
+
+    public Task<byte[]?> GetHandoverInstructionsAsync(int vaultId, int ownerId, CancellationToken ct = default)
+        => Task.FromResult(Vaults.FirstOrDefault(v => v.VaultId == vaultId && v.OwnerId == ownerId)?.HandoverInstructionsEncrypted);
+
+    public Task<Vault?> GetOwnedForUpdateAsync(int vaultId, int ownerId, CancellationToken ct = default)
+        => Task.FromResult(Vaults.FirstOrDefault(v => v.VaultId == vaultId && v.OwnerId == ownerId));
+
+    public Task<Vault?> GetOwnedWithOwnerAsync(int vaultId, int ownerId, CancellationToken ct = default)
+        => Task.FromResult(Vaults.FirstOrDefault(v => v.VaultId == vaultId && v.OwnerId == ownerId));
 
     public Task<Vault?> GetByIdWithOwnerAsync(int vaultId, CancellationToken ct = default)
         => Task.FromResult(Vaults.FirstOrDefault(v => v.VaultId == vaultId));
 
-    public Task<Vault?> GetByIdWithAssetsAsync(int vaultId, CancellationToken ct = default)
-        => Task.FromResult(Vaults.FirstOrDefault(v => v.VaultId == vaultId));
-
-    public Task<Vault?> GetOwnedAsync(int vaultId, int ownerId, CancellationToken ct = default)
-        => Task.FromResult(Vaults.FirstOrDefault(v => v.VaultId == vaultId && v.OwnerId == ownerId));
-
-    public Task<Vault?> GetOwnedWithAssetsAndBeneficiariesAsync(int vaultId, int ownerId, CancellationToken ct = default)
-        => Task.FromResult(Vaults.FirstOrDefault(v => v.VaultId == vaultId && v.OwnerId == ownerId));
-
     public Task<Vault?> GetOwnedByNameAsync(int ownerId, string vaultName, CancellationToken ct = default)
         => Task.FromResult(Vaults.FirstOrDefault(v => v.OwnerId == ownerId && v.VaultName == vaultName));
 
-    public Task<(IReadOnlyList<Vault> Items, int TotalCount)> ListByOwnerAsync(
-        int ownerId, int page, int pageSize, CancellationToken ct = default)
-    {
-        var items = Vaults.Where(v => v.OwnerId == ownerId).ToList();
-        return Task.FromResult<(IReadOnlyList<Vault>, int)>((items, items.Count));
-    }
-
     public Task<List<Vault>> GetActiveVaultsByOwnerAsync(int ownerId, CancellationToken ct = default)
         => Task.FromResult(Vaults.Where(v => v.OwnerId == ownerId && v.Status == VaultStatus.Active).OrderBy(v => v.VaultId).ToList());
-
-    public async Task<bool> HasActiveAssetsWithAllocationsAsync(int vaultId, CancellationToken ct = default)
-        => (await GetActiveAllocationsForVaultAsync(vaultId, ct)).Count > 0;
 
     public Task<List<BeneficiaryAssignment>> GetActiveAllocationsForVaultAsync(int vaultId, CancellationToken ct = default)
     {
@@ -209,12 +221,17 @@ internal sealed class FakeVaultRepository : IVaultRepository
         return Task.FromResult(combined);
     }
 
+    public Task<bool> HasOpenHandoverAsync(int vaultId, CancellationToken ct = default)
+        => Task.FromResult(false);
+
+    public Task<bool> IsOpenExecutorAsync(int vaultId, int userId, CancellationToken ct = default)
+        => Task.FromResult(false);
+
     public void Add(Vault vault) => Vaults.Add(vault);
     public void AddAsset(DigitalAsset asset) => Assets.Add(asset);
     public void AddEncryptionKey(EncryptionKey key) => Keys.Add(key);
     public void AddBeneficiaryAssignment(BeneficiaryAssignment assignment) => Allocations.Add(assignment);
-    public void TouchConcurrency(Vault vault) { }
-    public void SetExpectedConcurrencyStamp(Vault vault, Guid expectedStamp) { }
+    public void Touch(Vault vault) { }
 }
 
 internal sealed class FakeExecutorAssignmentRepository : IExecutorAssignmentRepository
@@ -279,6 +296,41 @@ internal sealed class FakeExecutorAssignmentRepository : IExecutorAssignmentRepo
             .OrderBy(c => c.UserId)
             .ToList();
         return Task.FromResult<IReadOnlyList<ExecutorCandidateSnapshot>>(eligible);
+    }
+
+    public Task<PagedRows<EligibleExecutorRow>> GetEligibleExecutorsPageAsync(
+        int ownerId, int? vaultId, int maxActiveCases, DateTime now, string? search, int page, int pageSize, CancellationToken ct = default)
+    {
+        var query = Candidates
+            .Where(c => c.HasExecutorRole
+                && c.UserId != ownerId
+                && c.Status == UserStatus.Active
+                && (c.LockedUntil is null || c.LockedUntil <= now)
+                && c.OpenAssignmentCount < maxActiveCases);
+
+        if (vaultId.HasValue)
+        {
+            query = query.Where(c => !c.IsVaultOwner && !c.IsVaultBeneficiary && !c.HasEndedAssignmentOnVault && !c.HasOpenAssignmentOnVault);
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(c => c.FullName.Contains(term, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var ordered = query
+            .OrderBy(c => c.FullName, StringComparer.Ordinal)
+            .ThenBy(c => c.UserId)
+            .ToList();
+
+        var items = ordered
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(c => new EligibleExecutorRow(c.UserId, c.FullName))
+            .ToList();
+
+        return Task.FromResult(new PagedRows<EligibleExecutorRow>(items, ordered.Count));
     }
 
     public Task<ExecutorCandidateSnapshot?> GetCandidateSnapshotAsync(
@@ -506,6 +558,12 @@ internal sealed class FakeProofOfLifeRepository : IProofOfLifeRepository
     public List<ProofOfLife> Items { get; } = [];
     private int _nextId = 1;
 
+    public Task<ProofOfLife?> GetAsync(int userId, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(p => p.UserId == userId));
+
+    public Task<ProofOfLife?> GetForUpdateAsync(int userId, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(p => p.UserId == userId));
+
     public Task<ProofOfLife?> GetByUserIdAsync(int userId, CancellationToken ct = default)
         => Task.FromResult(Items.FirstOrDefault(p => p.UserId == userId));
 
@@ -630,6 +688,12 @@ internal sealed class FakeLegalVerificationRepository : ILegalVerificationReposi
         }
 
         Signatures.Add(signature);
+        var verification = Verifications.FirstOrDefault(v => v.VerificationId == signature.VerificationId);
+        if (verification is not null && !verification.DigitalSignatures.Contains(signature))
+        {
+            verification.DigitalSignatures.Add(signature);
+            signature.Verification ??= verification;
+        }
     }
 
     public void AddSigningKey(SigningKey signingKey)
@@ -656,6 +720,9 @@ internal sealed class FakeUserRepository : IUserRepository
         => Task.FromResult(Users.FirstOrDefault(u => u.Email == normalizedEmail));
 
     public Task<User?> GetByEmailForLoginAsync(string normalizedEmail, CancellationToken ct = default)
+        => Task.FromResult(Users.FirstOrDefault(u => u.Email == normalizedEmail));
+
+    public Task<User?> GetByEmailWithRolesAsync(string normalizedEmail, CancellationToken ct = default)
         => Task.FromResult(Users.FirstOrDefault(u => u.Email == normalizedEmail));
 
     public Task<User?> GetByIdWithRolesAsync(int userId, CancellationToken ct = default)
@@ -794,6 +861,16 @@ internal sealed class FakeConversationRepository : IConversationRepository
 
         Messages.Add(message);
     }
+}
+
+internal sealed class InMemoryFileStorage : IFileStorage
+{
+    public Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
+
+    public void Add(string storageKey, byte[] content) => Files[storageKey] = content;
+
+    public Task<byte[]?> GetAsync(string storageKey, CancellationToken ct = default)
+        => Task.FromResult(Files.TryGetValue(storageKey, out var bytes) ? bytes : null);
 }
 
 internal static class HandoverTestOptions

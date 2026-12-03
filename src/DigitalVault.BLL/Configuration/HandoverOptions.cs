@@ -1,14 +1,5 @@
 namespace DigitalVault.BLL.Configuration;
 
-public sealed class StorageOptions
-{
-    public const string SectionName = "Storage";
-
-    public string RootPath { get; set; } = string.Empty;
-
-    public long MaxFileSizeBytes { get; set; } = 10 * 1024 * 1024;
-}
-
 public sealed class HandoverOptions
 {
     public const string SectionName = "Handover";

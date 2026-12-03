@@ -1,10 +1,13 @@
-using DigitalVault.BLL.Common;
+using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.DTOs.Executor;
 
 namespace DigitalVault.BLL.Interfaces;
 
 public interface IExecutorService
 {
+    Task<PagedResult<EligibleExecutorDto>> GetEligibleExecutorsAsync(
+        int? vaultId, string? search, int page, int pageSize, CancellationToken ct = default);
+
     Task<ExecutorAssignmentDto> NominateAsync(int vaultId, NominateExecutorRequest request, CancellationToken ct = default);
 
     Task<VaultExecutorDto> GetVaultExecutorAsync(int vaultId, CancellationToken ct = default);

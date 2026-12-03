@@ -1,12 +1,14 @@
 using System.Data;
 using DigitalVault.BLL.Common;
 using DigitalVault.BLL.Configuration;
+using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.DTOs.Executor;
 using DigitalVault.BLL.Exceptions;
 using DigitalVault.BLL.Interfaces;
 using DigitalVault.BLL.Mapping;
 using DigitalVault.BLL.Rules;
 using DigitalVault.BLL.Services.Auth;
+using DigitalVault.BLL.Services.Owner;
 using DigitalVault.DAL.Entities;
 using DigitalVault.DAL.Enums;
 using DigitalVault.DAL.Repositories.Interfaces;
@@ -56,6 +58,25 @@ public sealed class ExecutorAssignmentService : IExecutorService
         _options = options.Value;
     }
 
+    public async Task<PagedResult<EligibleExecutorDto>> GetEligibleExecutorsAsync(
+        int? vaultId, string? search, int page, int pageSize, CancellationToken ct = default)
+    {
+        var actorId = RequireUserId();
+        PagingRules.Validate(page, pageSize);
+
+        if (vaultId.HasValue)
+        {
+            _ = await _vaults.GetOwnedAsync(vaultId.Value, actorId, ct)
+                ?? throw new NotFoundException("The requested vault was not found.");
+        }
+
+        var rows = await _assignments.GetEligibleExecutorsPageAsync(
+            actorId, vaultId, _options.ExecutorMaxActiveCases, _clock.UtcNow, search, page, pageSize, ct);
+
+        var items = rows.Items.Select(r => new EligibleExecutorDto(r.UserId, r.FullName)).ToList();
+        return new PagedResult<EligibleExecutorDto>(items, page, pageSize, rows.TotalCount);
+    }
+
     public async Task<ExecutorAssignmentDto> NominateAsync(
         int vaultId, NominateExecutorRequest request, CancellationToken ct = default)
     {
@@ -64,7 +85,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
         var outcome = await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
         {
             var now = _clock.UtcNow;
-            var vault = await _vaults.GetOwnedAsync(vaultId, actorId, token)
+            var vault = await _vaults.GetOwnedWithOwnerAsync(vaultId, actorId, token)
                 ?? throw new NotFoundException("The requested vault was not found.");
 
             EnsureVaultEditableForExecutorChange(vault.Status);
@@ -137,7 +158,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
     public async Task<VaultExecutorDto> GetVaultExecutorAsync(int vaultId, CancellationToken ct = default)
     {
         var actorId = RequireUserId();
-        var vault = await _vaults.GetOwnedAsync(vaultId, actorId, ct)
+        var vault = await _vaults.GetOwnedWithOwnerAsync(vaultId, actorId, ct)
             ?? throw new NotFoundException("The requested vault was not found.");
 
         var history = await _assignments.ListByVaultAsync(vaultId, ct);
@@ -151,7 +172,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
         var outcome = await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
         {
             var now = _clock.UtcNow;
-            var vault = await _vaults.GetOwnedAsync(vaultId, actorId, token)
+            var vault = await _vaults.GetOwnedWithOwnerAsync(vaultId, actorId, token)
                 ?? throw new NotFoundException("The requested vault was not found.");
 
             EnsureVaultEditableForExecutorChange(vault.Status);
@@ -248,6 +269,20 @@ public sealed class ExecutorAssignmentService : IExecutorService
             var assignment = await _assignments.GetByIdForExecutorAsync(assignmentId, actorId, token)
                 ?? throw new NotFoundException("The requested executor assignment was not found.");
 
+            if (assignment.Vault.Status == VaultStatus.Closed)
+            {
+                throw new ConflictException(
+                    "This vault is closed and the executor assignment is no longer valid.",
+                    "VAULT_CLOSED");
+            }
+
+            if (assignment.Vault.Status != VaultStatus.Active)
+            {
+                throw new ConflictException(
+                    $"Executor assignment cannot be accepted when the vault is in status '{assignment.Vault.Status}'.",
+                    "VAULT_INVALID_STATE");
+            }
+
             if (assignment.Status != ExecutorAssignmentStatus.Pending)
             {
                 throw new ConflictException(
@@ -317,6 +352,13 @@ public sealed class ExecutorAssignmentService : IExecutorService
             var now = _clock.UtcNow;
             var assignment = await _assignments.GetByIdForExecutorAsync(assignmentId, actorId, token)
                 ?? throw new NotFoundException("The requested executor assignment was not found.");
+
+            if (assignment.Vault.Status == VaultStatus.Closed)
+            {
+                throw new ConflictException(
+                    "This vault is closed and the executor assignment is no longer valid.",
+                    "VAULT_CLOSED");
+            }
 
             if (assignment.Status != ExecutorAssignmentStatus.Pending)
             {
@@ -450,6 +492,13 @@ public sealed class ExecutorAssignmentService : IExecutorService
 
     private static void EnsureVaultEditableForExecutorChange(VaultStatus status)
     {
+        if (status == VaultStatus.Closed)
+        {
+            throw new ConflictException(
+                "Executor cannot be modified because this vault is closed.",
+                "VAULT_CLOSED");
+        }
+
         if (status is not (VaultStatus.Draft or VaultStatus.Active))
         {
             throw new ConflictException(
@@ -468,7 +517,11 @@ public sealed class ExecutorAssignmentService : IExecutorService
             a.Status == nameof(ExecutorAssignmentStatus.Pending) ||
             a.Status == nameof(ExecutorAssignmentStatus.Active));
 
-        return new VaultExecutorDto(vault.VaultId, vault.VaultName, current, mapped);
+        var pastHistory = mapped
+            .Where(a => current is null || a.AssignmentId != current.AssignmentId)
+            .ToList();
+
+        return new VaultExecutorDto(vault.VaultId, vault.VaultName, current, pastHistory);
     }
 
     private void EnqueueEmails(IReadOnlyList<EmailMessage> emails)

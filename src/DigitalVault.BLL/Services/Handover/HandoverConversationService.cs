@@ -1,6 +1,6 @@
 using System.Data;
 using DigitalVault.BLL.Common;
-using DigitalVault.BLL.Configuration;
+using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.DTOs.Conversation;
 using DigitalVault.BLL.Exceptions;
 using DigitalVault.BLL.Interfaces;
@@ -9,9 +9,8 @@ using DigitalVault.BLL.Rules;
 using DigitalVault.BLL.Services.Auth;
 using DigitalVault.DAL.Entities;
 using DigitalVault.DAL.Enums;
+using DigitalVault.DAL.FileStore;
 using DigitalVault.DAL.Repositories.Interfaces;
-using DigitalVault.DAL.BlobStorage;
-using Microsoft.Extensions.Options;
 
 namespace DigitalVault.BLL.Services.Handover;
 
@@ -28,14 +27,13 @@ public sealed class HandoverConversationService : IHandoverConversationService
     private readonly ILegalVerificationRepository _legalVerifications;
     private readonly ICaseAccessService _caseAccess;
     private readonly IEncryptionService _encryption;
-    private readonly IHandoverBlobStorage _fileStorage;
+    private readonly IFileStorage _files;
     private readonly INotificationService _notifications;
     private readonly IAuditService _audit;
     private readonly ITransactionManager _tx;
     private readonly IEmailDispatcher _emailDispatcher;
     private readonly ICurrentUser _currentUser;
     private readonly IClock _clock;
-    private readonly StorageOptions _storageOptions;
 
     public HandoverConversationService(
         IHandoverRequestRepository handoverRequests,
@@ -43,28 +41,26 @@ public sealed class HandoverConversationService : IHandoverConversationService
         ILegalVerificationRepository legalVerifications,
         ICaseAccessService caseAccess,
         IEncryptionService encryption,
-        IHandoverBlobStorage fileStorage,
+        IFileStorage files,
         INotificationService notifications,
         IAuditService audit,
         ITransactionManager tx,
         IEmailDispatcher emailDispatcher,
         ICurrentUser currentUser,
-        IClock clock,
-        IOptions<StorageOptions> storageOptions)
+        IClock clock)
     {
         _handoverRequests = handoverRequests;
         _conversations = conversations;
         _legalVerifications = legalVerifications;
         _caseAccess = caseAccess;
         _encryption = encryption;
-        _fileStorage = fileStorage;
+        _files = files;
         _notifications = notifications;
         _audit = audit;
         _tx = tx;
         _emailDispatcher = emailDispatcher;
         _currentUser = currentUser;
         _clock = clock;
-        _storageOptions = storageOptions.Value;
     }
 
     public async Task<PagedResult<ConversationMessageDto>> GetMessagesAsync(
@@ -121,7 +117,6 @@ public sealed class HandoverConversationService : IHandoverConversationService
         }
 
         ValidatedFile? validatedFile = null;
-        string? storageKey = null;
         if (hasFile)
         {
             validatedFile = await FileValidationRules.ValidateAndReadAsync(
@@ -129,134 +124,120 @@ public sealed class HandoverConversationService : IHandoverConversationService
                 request.FileName,
                 request.ContentType,
                 request.FileLength ?? 0,
-                _storageOptions.MaxFileSizeBytes,
+                FileValidationRules.DefaultMaxFileBytes,
                 ct);
-
-            var encryptedBytes = _encryption.Encrypt(validatedFile.Content, actorId, DocumentEncryptionPurpose);
-            storageKey = $"handover/{caseId}/{Guid.NewGuid():N}.bin";
-
-            await using var cipherStream = new MemoryStream(encryptedBytes, writable: false);
-            await _fileStorage.SaveAsync(storageKey, cipherStream, ct);
         }
 
-        try
+        var outcome = await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
         {
-            var outcome = await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
+            var now = _clock.UtcNow;
+            var handover = await _caseAccess.GetForConversationAsync(caseId, actorId, AuditActions.HandoverMessageSent, token);
+            EnsureWritable(handover.Status);
+
+            HandoverDocument? doc = null;
+            if (validatedFile is not null)
             {
-                var now = _clock.UtcNow;
-                var handover = await _caseAccess.GetForConversationAsync(caseId, actorId, AuditActions.HandoverMessageSent, token);
-                EnsureWritable(handover.Status);
+                var storageKey = $"hc/{caseId}/{Guid.NewGuid():N}";
+                var encryptedBytes = _encryption.Encrypt(validatedFile.Content, actorId, DocumentEncryptionPurpose);
+                _files.Add(storageKey, encryptedBytes);
 
-                HandoverDocument? doc = null;
-                if (validatedFile is not null && storageKey is not null)
+                var maxRound = await _legalVerifications.GetMaxRoundAsync(caseId, token);
+                doc = new HandoverDocument
                 {
-                    var maxRound = await _legalVerifications.GetMaxRoundAsync(caseId, token);
-                    doc = new HandoverDocument
-                    {
-                        RequestId = caseId,
-                        DocumentType = HandoverDocumentType.SupportingEvidence,
-                        Status = HandoverDocumentStatus.Active,
-                        FileName = TextUtil.Truncate(validatedFile.SafeFileName, 255),
-                        FileType = validatedFile.ContentType,
-                        StoragePath = storageKey,
-                        IsEncrypted = true,
-                        Sha256 = validatedFile.Sha256Hex,
-                        SizeBytes = validatedFile.SizeBytes,
-                        ReviewRound = maxRound + 1,
-                        UploadedBy = actorId,
-                    };
-
-                    _handoverRequests.AddDocument(doc);
-                    await _tx.SaveChangesAsync(token);
-                }
-
-                var conversation = await _conversations.GetByRequestIdAsync(caseId, token);
-                if (conversation is null)
-                {
-                    conversation = new Conversation
-                    {
-                        RequestId = caseId,
-                        Title = TextUtil.Truncate($"Case {handover.CaseNumber}", 100),
-                        Type = ConversationType.HandoverReview,
-                    };
-
-                    _conversations.AddConversation(conversation);
-                    await _tx.SaveChangesAsync(token);
-                }
-
-                var messageType = (trimmedContent is not null, doc is not null) switch
-                {
-                    (true, true) => MessageType.TextWithAttachment,
-                    (false, true) => MessageType.Attachment,
-                    (true, false) => MessageType.Text,
-                    _ => throw new InvalidOperationException("Unreachable message type state."),
+                    RequestId = caseId,
+                    DocumentType = HandoverDocumentType.SupportingEvidence,
+                    Status = HandoverDocumentStatus.Active,
+                    FileName = TextUtil.Truncate(validatedFile.SafeFileName, 255),
+                    FileType = validatedFile.ContentType,
+                    StoragePath = storageKey,
+                    IsEncrypted = true,
+                    Sha256 = validatedFile.Sha256Hex,
+                    SizeBytes = validatedFile.SizeBytes,
+                    ReviewRound = maxRound + 1,
+                    UploadedBy = actorId,
                 };
 
-                var message = new Message
-                {
-                    ConversationId = conversation.ConversationId,
-                    SenderId = actorId,
-                    Content = trimmedContent,
-                    MessageType = messageType,
-                    HandoverDocumentId = doc?.HandoverDocumentId,
-                    SentAt = now,
-                    IsRead = false,
-                    ReadAt = null,
-                };
-
-                _conversations.AddMessage(message);
+                _handoverRequests.AddDocument(doc);
                 await _tx.SaveChangesAsync(token);
+            }
 
+            var conversation = await _conversations.GetByRequestIdAsync(caseId, token);
+            if (conversation is null)
+            {
+                conversation = new Conversation
+                {
+                    RequestId = caseId,
+                    Title = TextUtil.Truncate($"Case {handover.CaseNumber}", 100),
+                    Type = ConversationType.HandoverReview,
+                };
+
+                _conversations.AddConversation(conversation);
+                await _tx.SaveChangesAsync(token);
+            }
+
+            var messageType = (trimmedContent is not null, doc is not null) switch
+            {
+                (true, true) => MessageType.TextWithAttachment,
+                (false, true) => MessageType.Attachment,
+                (true, false) => MessageType.Text,
+                _ => throw new InvalidOperationException("Unreachable message type state."),
+            };
+
+            var message = new Message
+            {
+                ConversationId = conversation.ConversationId,
+                SenderId = actorId,
+                Content = trimmedContent,
+                MessageType = messageType,
+                HandoverDocumentId = doc?.HandoverDocumentId,
+                SentAt = now,
+                IsRead = false,
+                ReadAt = null,
+            };
+
+            _conversations.AddMessage(message);
+            await _tx.SaveChangesAsync(token);
+
+            _audit.Record(
+                AuditActions.HandoverMessageSent,
+                actorId,
+                AuditResults.Success,
+                "HandoverRequest",
+                caseId);
+
+            if (doc is not null)
+            {
                 _audit.Record(
-                    AuditActions.HandoverMessageSent,
+                    AuditActions.HandoverDocumentUploaded,
                     actorId,
                     AuditResults.Success,
-                    "HandoverRequest",
-                    caseId);
-
-                if (doc is not null)
-                {
-                    _audit.Record(
-                        AuditActions.HandoverDocumentUploaded,
-                        actorId,
-                        AuditResults.Success,
-                        "HandoverDocument",
-                        doc.HandoverDocumentId);
-                }
-
-                var emails = NotifyCounterpart(handover, actorId, doc is not null);
-
-                var dto = new ConversationMessageDto(
-                    message.MessageId,
-                    actorId,
-                    ConversationMapping.ResolveSenderName(actorId, message.Sender, handover),
-                    ConversationMapping.ResolveSenderRole(actorId, message.Sender, handover),
-                    message.Content,
-                    message.MessageType.ToString(),
-                    doc?.ToAttachmentDto(),
-                    message.SentAt,
-                    message.IsRead,
-                    message.ReadAt);
-
-                return (Dto: dto, Emails: emails);
-            }, IsolationLevel.Serializable, ct));
-
-            foreach (var email in outcome.Emails)
-            {
-                _emailDispatcher.Enqueue(email);
+                    "HandoverDocument",
+                    doc.HandoverDocumentId);
             }
 
-            return outcome.Dto;
-        }
-        catch
+            var emails = NotifyCounterpart(handover, actorId, doc is not null);
+
+            var dto = new ConversationMessageDto(
+                message.MessageId,
+                actorId,
+                ConversationMapping.ResolveSenderName(actorId, message.Sender, handover),
+                ConversationMapping.ResolveSenderRole(actorId, message.Sender, handover),
+                message.Content,
+                message.MessageType.ToString(),
+                doc?.ToAttachmentDto(),
+                message.SentAt,
+                message.IsRead,
+                message.ReadAt);
+
+            return (Dto: dto, Emails: emails);
+        }, IsolationLevel.Serializable, ct));
+
+        foreach (var email in outcome.Emails)
         {
-            if (storageKey is not null)
-            {
-                await _fileStorage.TryDeleteAsync(storageKey, CancellationToken.None);
-            }
-
-            throw;
+            _emailDispatcher.Enqueue(email);
         }
+
+        return outcome.Dto;
     }
 
     public async Task<MarkConversationReadResultDto> MarkReadAsync(int caseId, CancellationToken ct = default)

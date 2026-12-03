@@ -271,7 +271,10 @@ namespace DigitalVault.DAL.Migrations
                     b.HasIndex(new[] { "HandoverId" }, "UQ_BENEFICIARY_RECEIPTS_HandoverId")
                         .IsUnique();
 
-                    b.ToTable("BENEFICIARY_RECEIPTS", (string)null);
+                    b.ToTable("BENEFICIARY_RECEIPTS", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_BENEFICIARY_RECEIPTS_Status", "\"Status\" IN ('Confirmed')");
+                        });
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.Conversation", b =>
@@ -303,9 +306,14 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasKey("ConversationId");
 
-                    b.HasIndex(new[] { "RequestId" }, "IX_CONVERSATIONS_RequestId");
+                    b.HasIndex(new[] { "RequestId" }, "UQ_CONVERSATIONS_RequestId")
+                        .IsUnique()
+                        .HasFilter("\"RequestId\" IS NOT NULL");
 
-                    b.ToTable("CONVERSATIONS", (string)null);
+                    b.ToTable("CONVERSATIONS", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CONVERSATIONS_Type", "\"Type\" IN ('HandoverReview')");
+                        });
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.DigitalAsset", b =>
@@ -373,6 +381,12 @@ namespace DigitalVault.DAL.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("SignatureId"));
 
+                    b.Property<string>("Algorithm")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(30)");
+
                     b.Property<string>("CertificateInfo")
                         .HasColumnType("text");
 
@@ -383,7 +397,21 @@ namespace DigitalVault.DAL.Migrations
                     b.Property<DateTime>("SignedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("SignedContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character(64)")
+                        .IsFixedLength();
+
+                    b.Property<string>("SignedPayload")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<int>("SignerId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SigningKeyId")
                         .HasColumnType("integer");
 
                     b.Property<string>("Status")
@@ -399,9 +427,20 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasIndex(new[] { "SignerId" }, "IX_DIGITAL_SIGNATURES_SignerId");
 
+                    b.HasIndex(new[] { "SigningKeyId" }, "IX_DIGITAL_SIGNATURES_SigningKeyId");
+
                     b.HasIndex(new[] { "VerificationId" }, "IX_DIGITAL_SIGNATURES_VerificationId");
 
-                    b.ToTable("DIGITAL_SIGNATURES", (string)null);
+                    b.HasIndex(new[] { "VerificationId" }, "UQ_DIGITAL_SIGNATURES_VerificationId_Valid")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'Valid'");
+
+                    b.ToTable("DIGITAL_SIGNATURES", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DIGITAL_SIGNATURES_Algorithm", "\"Algorithm\" IN ('EcdsaP256Sha256', 'RsaPssSha256')");
+
+                            t.HasCheckConstraint("CK_DIGITAL_SIGNATURES_Status", "\"Status\" IN ('Valid', 'Revoked')");
+                        });
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.EncryptionKey", b =>
@@ -456,6 +495,9 @@ namespace DigitalVault.DAL.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("ExecutorAssignmentId"));
 
+                    b.Property<DateTime?>("AcceptDeadline")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime>("AssignedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -501,9 +543,11 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasIndex(new[] { "AssignedByUserId" }, "IX_EXECUTOR_ASSIGNMENTS_AssignedByUserId");
 
-                    b.HasIndex(new[] { "ExecutorId" }, "IX_EXECUTOR_ASSIGNMENTS_ExecutorId");
+                    b.HasIndex(new[] { "ExecutorId", "Status" }, "IX_EXECUTOR_ASSIGNMENTS_ExecutorId_Status");
 
-                    b.HasIndex(new[] { "VaultId" }, "IX_EXECUTOR_ASSIGNMENTS_VaultId");
+                    b.HasIndex(new[] { "Status", "AcceptDeadline" }, "IX_EXECUTOR_ASSIGNMENTS_Status_AcceptDeadline");
+
+                    b.HasIndex(new[] { "VaultId", "ExecutorId" }, "IX_EXECUTOR_ASSIGNMENTS_VaultId_ExecutorId");
 
                     b.HasIndex(new[] { "VaultId" }, "UQ_EXECUTOR_ASSIGNMENTS_VaultId_Open")
                         .IsUnique()
@@ -574,8 +618,24 @@ namespace DigitalVault.DAL.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("FirstAccessedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("GrantedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ReceivedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("RequestId")
                         .HasColumnType("integer");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RevokedReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -585,7 +645,7 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasKey("HandoverId");
 
-                    b.HasIndex(new[] { "AssignmentId" }, "IX_HANDOVER_CASES_AssignmentId");
+                    b.HasIndex(new[] { "AssignmentId", "Status" }, "IX_HANDOVER_CASES_AssignmentId_Status");
 
                     b.HasIndex(new[] { "RequestId", "AssignmentId" }, "UQ_HANDOVER_CASES_RequestId_AssignmentId")
                         .IsUnique();
@@ -664,6 +724,8 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasIndex(new[] { "RequestId" }, "IX_HANDOVER_DOCUMENTS_RequestId");
 
+                    b.HasIndex(new[] { "RequestId", "DocumentType", "Status" }, "IX_HANDOVER_DOCUMENTS_Request_Type_Status");
+
                     b.HasIndex(new[] { "UploadedBy" }, "IX_HANDOVER_DOCUMENTS_UploadedBy");
 
                     b.HasIndex(new[] { "RequestId" }, "UQ_HANDOVER_DOCUMENTS_RequestId_ActiveDeathCertificate")
@@ -690,6 +752,22 @@ namespace DigitalVault.DAL.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("RequestId"));
 
+                    b.Property<string>("CancelReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("CancelledByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CaseNumber")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<DateTime?>("CompletedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -697,10 +775,26 @@ namespace DigitalVault.DAL.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("uuid");
 
-                    b.Property<int>("ExecutorId")
+                    b.Property<string>("DeclineReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime?>("DeclinedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ExecutorAcceptDeadline")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("ExecutorId")
                         .HasColumnType("integer");
 
                     b.Property<DateTime>("InitiatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("OpenedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("ReleasedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("RequestType")
@@ -723,9 +817,18 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasKey("RequestId");
 
-                    b.HasIndex(new[] { "ExecutorId" }, "IX_HANDOVER_REQUESTS_ExecutorId");
+                    b.HasIndex(new[] { "CancelledByUserId" }, "IX_HANDOVER_REQUESTS_CancelledByUserId");
 
-                    b.HasIndex(new[] { "VaultId" }, "IX_HANDOVER_REQUESTS_VaultId");
+                    b.HasIndex(new[] { "ExecutorId", "Status" }, "IX_HANDOVER_REQUESTS_ExecutorId_Status");
+
+                    b.HasIndex(new[] { "OpenedByUserId" }, "IX_HANDOVER_REQUESTS_OpenedByUserId");
+
+                    b.HasIndex(new[] { "Status", "ExecutorAcceptDeadline" }, "IX_HANDOVER_REQUESTS_Status_AcceptDeadline");
+
+                    b.HasIndex(new[] { "VaultId", "Status" }, "IX_HANDOVER_REQUESTS_VaultId_Status");
+
+                    b.HasIndex(new[] { "CaseNumber" }, "UQ_HANDOVER_REQUESTS_CaseNumber")
+                        .IsUnique();
 
                     b.HasIndex(new[] { "VaultId" }, "UQ_HANDOVER_REQUESTS_VaultId_Open")
                         .IsUnique()
@@ -739,6 +842,63 @@ namespace DigitalVault.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.HandoverStatusHistory", b =>
+                {
+                    b.Property<long>("HistoryId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("HistoryId"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("ActorRole")
+                        .HasMaxLength(50)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<int?>("ActorUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("FromStatus")
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("RequestId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ToStatus")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("HistoryId");
+
+                    b.HasIndex(new[] { "ActorUserId" }, "IX_HANDOVER_STATUS_HISTORY_ActorUserId");
+
+                    b.HasIndex(new[] { "RequestId", "OccurredAt" }, "IX_HANDOVER_STATUS_HISTORY_RequestId_OccurredAt");
+
+                    b.ToTable("HANDOVER_STATUS_HISTORY", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_HANDOVER_STATUS_HISTORY_FromStatus", "\"FromStatus\" IN ('Pending_Executor', 'Draft', 'Pending_Legal', 'Additional_Info', 'Approved', 'In_Progress', 'Completed', 'Rejected', 'Declined', 'Cancelled')");
+
+                            t.HasCheckConstraint("CK_HANDOVER_STATUS_HISTORY_ToStatus", "\"ToStatus\" IN ('Pending_Executor', 'Draft', 'Pending_Legal', 'Additional_Info', 'Approved', 'In_Progress', 'Completed', 'Rejected', 'Declined', 'Cancelled')");
+                        });
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.LegalVerification", b =>
                 {
                     b.Property<int>("VerificationId")
@@ -746,6 +906,18 @@ namespace DigitalVault.DAL.Migrations
                         .HasColumnType("integer");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("VerificationId"));
+
+                    b.Property<int?>("AssignedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("AssignmentMethod")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<int?>("CandidatePoolSize")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Comment")
                         .HasColumnType("text");
@@ -760,11 +932,18 @@ namespace DigitalVault.DAL.Migrations
                     b.Property<DateTime?>("ReviewedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("Round")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
                         .IsUnicode(false)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<string>("SubmissionNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
 
                     b.Property<DateTime>("SubmittedAt")
                         .HasColumnType("timestamp with time zone");
@@ -774,12 +953,27 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasKey("VerificationId");
 
+                    b.HasIndex(new[] { "AssignedByUserId" }, "IX_LEGAL_VERIFICATIONS_AssignedByUserId");
+
                     b.HasIndex(new[] { "RequestId" }, "IX_LEGAL_VERIFICATIONS_RequestId");
 
-                    b.HasIndex(new[] { "VerifierId" }, "IX_LEGAL_VERIFICATIONS_VerifierId");
+                    b.HasIndex(new[] { "VerifierId", "Status" }, "IX_LEGAL_VERIFICATIONS_VerifierId_Status");
+
+                    b.HasIndex(new[] { "RequestId" }, "UQ_LEGAL_VERIFICATIONS_RequestId_Pending")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'Pending'");
+
+                    b.HasIndex(new[] { "RequestId", "Round" }, "UQ_LEGAL_VERIFICATIONS_RequestId_Round")
+                        .IsUnique();
 
                     b.ToTable("LEGAL_VERIFICATIONS", null, t =>
                         {
+                            t.HasCheckConstraint("CK_LEGAL_VERIFICATIONS_AssignmentMethod", "\"AssignmentMethod\" IN ('SystemRandom', 'PreviousRoundRetained', 'AdminReassigned')");
+
+                            t.HasCheckConstraint("CK_LEGAL_VERIFICATIONS_CandidatePoolSize", "((\"AssignmentMethod\" = 'SystemRandom') AND (\"CandidatePoolSize\" IS NOT NULL) AND (\"CandidatePoolSize\" >= 1) OR (\"AssignmentMethod\" <> 'SystemRandom') AND (\"CandidatePoolSize\" IS NULL))");
+
+                            t.HasCheckConstraint("CK_LEGAL_VERIFICATIONS_Round", "\"Round\" >= 1");
+
                             t.HasCheckConstraint("CK_LEGAL_VERIFICATIONS_Status", "\"Status\" IN ('Pending', 'Approved', 'Rejected', 'Additional_Info')");
                         });
                 });
@@ -851,10 +1045,13 @@ namespace DigitalVault.DAL.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("MessageId"));
 
                     b.Property<string>("Content")
-                        .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
 
                     b.Property<int>("ConversationId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("HandoverDocumentId")
                         .HasColumnType("integer");
 
                     b.Property<bool>("IsRead")
@@ -866,6 +1063,9 @@ namespace DigitalVault.DAL.Migrations
                         .IsUnicode(false)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<DateTime?>("ReadAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("SenderId")
                         .HasColumnType("integer");
 
@@ -874,11 +1074,20 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasKey("MessageId");
 
-                    b.HasIndex(new[] { "ConversationId" }, "IX_MESSAGES_ConversationId");
+                    b.HasIndex(new[] { "ConversationId", "SentAt" }, "IX_MESSAGES_ConversationId_SentAt")
+                        .IsDescending(false, true);
+
+                    b.HasIndex(new[] { "HandoverDocumentId" }, "IX_MESSAGES_HandoverDocumentId")
+                        .HasFilter("\"HandoverDocumentId\" IS NOT NULL");
 
                     b.HasIndex(new[] { "SenderId" }, "IX_MESSAGES_SenderId");
 
-                    b.ToTable("MESSAGES", (string)null);
+                    b.ToTable("MESSAGES", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_MESSAGES_ContentOrDocument", "(\"Content\" IS NOT NULL OR \"HandoverDocumentId\" IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_MESSAGES_MessageType", "\"MessageType\" IN ('Text', 'Attachment', 'TextWithAttachment')");
+                        });
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.Notification", b =>
@@ -892,15 +1101,20 @@ namespace DigitalVault.DAL.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<int?>("HandoverId")
-                        .HasColumnType("integer");
-
                     b.Property<bool>("IsRead")
                         .HasColumnType("boolean");
 
                     b.Property<string>("Message")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<int?>("RelatedEntityId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RelatedEntityType")
+                        .HasMaxLength(50)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(50)");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -918,9 +1132,7 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasKey("NotificationId");
 
-                    b.HasIndex(new[] { "HandoverId" }, "IX_NOTIFICATIONS_HandoverId");
-
-                    b.HasIndex(new[] { "UserId" }, "IX_NOTIFICATIONS_UserId");
+                    b.HasIndex(new[] { "UserId", "IsRead", "CreatedAt" }, "IX_NOTIFICATIONS_UserId_IsRead_CreatedAt");
 
                     b.ToTable("NOTIFICATIONS", (string)null);
                 });
@@ -973,7 +1185,7 @@ namespace DigitalVault.DAL.Migrations
                         {
                             t.HasCheckConstraint("CK_OTP_CHALLENGES_AttemptCount", "\"AttemptCount\" >= 0");
 
-                            t.HasCheckConstraint("CK_OTP_CHALLENGES_Purpose", "\"Purpose\" IN ('EmailVerification', 'LoginTwoFactor', 'PasswordReset', 'BeneficiaryStepUp', 'AssetSecretStepUp', 'TwoFactorSetup', 'TwoFactorDisable', 'SetPassword')");
+                            t.HasCheckConstraint("CK_OTP_CHALLENGES_Purpose", "\"Purpose\" IN ('EmailVerification', 'LoginTwoFactor', 'PasswordReset', 'BeneficiaryStepUp', 'AssetSecretStepUp', 'TwoFactorSetup', 'TwoFactorDisable', 'SetPassword', 'OwnerHaltStepUp')");
                         });
                 });
 
@@ -1048,6 +1260,9 @@ namespace DigitalVault.DAL.Migrations
                     b.Property<DateTime>("LastPingAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("LastReminderSentAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("MissedCount")
                         .HasColumnType("integer");
 
@@ -1067,6 +1282,8 @@ namespace DigitalVault.DAL.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("CheckId");
+
+                    b.HasIndex(new[] { "Status", "NextPingDue" }, "IX_PROOF_OF_LIFE_Status_NextPingDue");
 
                     b.HasIndex(new[] { "UserId" }, "UQ_PROOF_OF_LIFE_UserId")
                         .IsUnique();
@@ -1199,6 +1416,103 @@ namespace DigitalVault.DAL.Migrations
                             RoleId = 5,
                             RoleName = "LegalVerifier"
                         });
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.SigningKey", b =>
+                {
+                    b.Property<int>("SigningKeyId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("SigningKeyId"));
+
+                    b.Property<string>("Algorithm")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<Guid>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("KeyVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("PrivateKeyEncrypted")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("PublicKeyFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character(64)")
+                        .IsFixedLength();
+
+                    b.Property<string>("PublicKeyPem")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("SigningKeyId");
+
+                    b.HasIndex(new[] { "PublicKeyFingerprint" }, "UQ_SIGNING_KEYS_PublicKeyFingerprint")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "UserId" }, "UQ_SIGNING_KEYS_UserId_Active")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'Active'");
+
+                    b.HasIndex(new[] { "UserId", "KeyVersion" }, "UQ_SIGNING_KEYS_UserId_KeyVersion")
+                        .IsUnique();
+
+                    b.ToTable("SIGNING_KEYS", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_SIGNING_KEYS_Algorithm", "\"Algorithm\" IN ('EcdsaP256Sha256', 'RsaPssSha256')");
+
+                            t.HasCheckConstraint("CK_SIGNING_KEYS_KeyVersion", "\"KeyVersion\" >= 1");
+
+                            t.HasCheckConstraint("CK_SIGNING_KEYS_Status", "\"Status\" IN ('Active', 'Rotated', 'Revoked')");
+                        });
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.StoredFile", b =>
+                {
+                    b.Property<string>("StorageKey")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("StorageKey");
+
+                    b.ToTable("STORED_FILES", (string)null);
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.SubscriptionPlan", b =>
@@ -1601,6 +1915,13 @@ namespace DigitalVault.DAL.Migrations
                         .IsRequired()
                         .HasConstraintName("FK_Signatures_Users");
 
+                    b.HasOne("DigitalVault.DAL.Entities.SigningKey", "SigningKey")
+                        .WithMany("DigitalSignatures")
+                        .HasForeignKey("SigningKeyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_Signatures_SigningKeys");
+
                     b.HasOne("DigitalVault.DAL.Entities.LegalVerification", "Verification")
                         .WithMany("DigitalSignatures")
                         .HasForeignKey("VerificationId")
@@ -1609,6 +1930,8 @@ namespace DigitalVault.DAL.Migrations
                         .HasConstraintName("FK_Signatures_Verif");
 
                     b.Navigation("Signer");
+
+                    b.Navigation("SigningKey");
 
                     b.Navigation("Verification");
                 });
@@ -1710,12 +2033,23 @@ namespace DigitalVault.DAL.Migrations
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.HandoverRequest", b =>
                 {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "CancelledByUser")
+                        .WithMany()
+                        .HasForeignKey("CancelledByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_HandoverReq_CancelledBy");
+
                     b.HasOne("DigitalVault.DAL.Entities.User", "Executor")
                         .WithMany("HandoverRequests")
                         .HasForeignKey("ExecutorId")
                         .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
                         .HasConstraintName("FK_HandoverReq_Users");
+
+                    b.HasOne("DigitalVault.DAL.Entities.User", "OpenedByUser")
+                        .WithMany()
+                        .HasForeignKey("OpenedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_HandoverReq_OpenedBy");
 
                     b.HasOne("DigitalVault.DAL.Entities.Vault", "Vault")
                         .WithMany("HandoverRequests")
@@ -1724,13 +2058,43 @@ namespace DigitalVault.DAL.Migrations
                         .IsRequired()
                         .HasConstraintName("FK_HandoverReq_Vaults");
 
+                    b.Navigation("CancelledByUser");
+
                     b.Navigation("Executor");
+
+                    b.Navigation("OpenedByUser");
 
                     b.Navigation("Vault");
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.HandoverStatusHistory", b =>
+                {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "ActorUser")
+                        .WithMany()
+                        .HasForeignKey("ActorUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_HandoverHist_ActorUsers");
+
+                    b.HasOne("DigitalVault.DAL.Entities.HandoverRequest", "Request")
+                        .WithMany("StatusHistories")
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_HandoverHist_Requests");
+
+                    b.Navigation("ActorUser");
+
+                    b.Navigation("Request");
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.LegalVerification", b =>
                 {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "AssignedByUser")
+                        .WithMany()
+                        .HasForeignKey("AssignedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_LegalVerif_AssignedBy");
+
                     b.HasOne("DigitalVault.DAL.Entities.HandoverRequest", "Request")
                         .WithMany("LegalVerifications")
                         .HasForeignKey("RequestId")
@@ -1744,6 +2108,8 @@ namespace DigitalVault.DAL.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_LegalVerif_Users");
+
+                    b.Navigation("AssignedByUser");
 
                     b.Navigation("Request");
 
@@ -1771,6 +2137,12 @@ namespace DigitalVault.DAL.Migrations
                         .IsRequired()
                         .HasConstraintName("FK_Messages_Conversations");
 
+                    b.HasOne("DigitalVault.DAL.Entities.HandoverDocument", "HandoverDocument")
+                        .WithMany("Messages")
+                        .HasForeignKey("HandoverDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_Messages_HandoverDocuments");
+
                     b.HasOne("DigitalVault.DAL.Entities.User", "Sender")
                         .WithMany("Messages")
                         .HasForeignKey("SenderId")
@@ -1780,25 +2152,19 @@ namespace DigitalVault.DAL.Migrations
 
                     b.Navigation("Conversation");
 
+                    b.Navigation("HandoverDocument");
+
                     b.Navigation("Sender");
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.Notification", b =>
                 {
-                    b.HasOne("DigitalVault.DAL.Entities.HandoverCase", "Handover")
-                        .WithMany("Notifications")
-                        .HasForeignKey("HandoverId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .HasConstraintName("FK_Notif_HandoverCases");
-
                     b.HasOne("DigitalVault.DAL.Entities.User", "User")
                         .WithMany("Notifications")
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_Notif_Users");
-
-                    b.Navigation("Handover");
 
                     b.Navigation("User");
                 });
@@ -1861,6 +2227,18 @@ namespace DigitalVault.DAL.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("FK_RefreshTokens_Users");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.SigningKey", b =>
+                {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "User")
+                        .WithMany("SigningKeys")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_SigningKeys_Users");
 
                     b.Navigation("User");
                 });
@@ -1961,8 +2339,11 @@ namespace DigitalVault.DAL.Migrations
             modelBuilder.Entity("DigitalVault.DAL.Entities.HandoverCase", b =>
                 {
                     b.Navigation("BeneficiaryReceipts");
+                });
 
-                    b.Navigation("Notifications");
+            modelBuilder.Entity("DigitalVault.DAL.Entities.HandoverDocument", b =>
+                {
+                    b.Navigation("Messages");
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.HandoverRequest", b =>
@@ -1974,9 +2355,16 @@ namespace DigitalVault.DAL.Migrations
                     b.Navigation("HandoverDocuments");
 
                     b.Navigation("LegalVerifications");
+
+                    b.Navigation("StatusHistories");
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.LegalVerification", b =>
+                {
+                    b.Navigation("DigitalSignatures");
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.SigningKey", b =>
                 {
                     b.Navigation("DigitalSignatures");
                 });
@@ -2019,6 +2407,8 @@ namespace DigitalVault.DAL.Migrations
                     b.Navigation("ProofOfLife");
 
                     b.Navigation("RefreshTokens");
+
+                    b.Navigation("SigningKeys");
 
                     b.Navigation("TwoFactorAuths");
 

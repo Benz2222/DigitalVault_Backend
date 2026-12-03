@@ -93,7 +93,7 @@ Kiến trúc: **Traditional 3-Layer** (API → BLL → DAL). Mỗi sprint theo c
 - `IEncryptionService` (AES-256-GCM, envelope DEK/KEK có version).
 - `IFileStorage` (local, mã hóa stream, storage key ngẫu nhiên, ngoài web root) + `FileUploadValidator` (size, allowlist, magic bytes).
 - DAL: `IVaultRepository`, `IAssetRepository` (query có tham số `ownerId`). BLL: `VaultAccess` (kiểm tra ownership), `IFileStorage` dùng ở BLL sau khi mã hóa.
-- Endpoints Vault (trừ activate/executor) và Assets (§5, §6), step-up OTP cho xem secret.
+- Endpoints Vault (trừ executor, không có activate) và Assets (§5, §6); Owner xem secret không cần step-up OTP (chốt 03/12/2026). Đợt 1 (vault/asset CRUD, secret, tạo phân bổ) và đợt 2 (document đính kèm, hướng dẫn bàn giao) đã xong 03/12/2026. Đợt 4 (03/12/2026): proof-of-life GET/confirm/settings, `/me/activity`, access-log (OWN-5), `GET /vaults/{v}/executor`, `GET /owner/handover-cases`; chưa làm: dashboard, readiness, job quá hạn, halt, nominate/revoke executor.
 - Audit cho mọi thao tác.
 
 **Dependencies:** Sprint 2 (auth, OTP step-up).
@@ -105,20 +105,20 @@ Kiến trúc: **Traditional 3-Layer** (API → BLL → DAL). Mỗi sprint theo c
 
 ## Sprint 4 — Beneficiary & Executor
 
-**Goal:** Owner phân bổ tài sản cho người thụ hưởng, có Executor (nominate hoặc random) và kích hoạt vault.
+**Goal:** Owner phân bổ tài sản cho người thụ hưởng, có Executor (nominate hoặc random). Không có bước kích hoạt vault (vault tạo ra là `Active`).
 
 **Tasks**
 - Dùng entity có sẵn: `BeneficiaryAssignment`, `ExecutorAssignment`, `Notification`. Hồ sơ nghề nghiệp (B3) để tới Sprint 7; cách làm tạm ở `docs/database/database-review.md` §6.2.
 - Dữ liệu mẫu tài khoản Executor/LegalVerifier cho môi trường dev (chưa có hồ sơ nghề nghiệp).
 - Phân bổ bằng `{ email, percentage }` cho từng tài sản hoặc cả kho: email phải thuộc tài khoản Active, server gán thêm role Beneficiary, tổng ≤ 100%. Không có lời mời.
 - `ExecutorEligibilityRules` + `EligibleExecutorQuery` + `ExecutorSelectionService` (random CSPRNG, transaction).
-- Vault readiness, activate (random nếu chưa có Executor), nominate/revoke Executor, `/owner/executors/eligible`.
+- Vault readiness, nominate/revoke Executor (random Executor khi mở hồ sơ bàn giao nếu Owner chưa chọn; không còn activate), `/owner/executors/eligible`.
 - Executor: list/accept/decline assignment.
 - `INotificationService` (in-app; email qua fake sender) + endpoints Notifications.
 
 **Dependencies:** Sprint 3.
 **Suggested subagents:** `architect` (eligibility/random), `database-designer` (filtered unique, concurrency), `backend-dev`, `tester`, `code-reviewer`.
-**Acceptance criteria:** không thể tự thụ hưởng; tổng phân bổ không vượt 100% kể cả request song song; random chỉ chọn người eligible và lưu `CandidatePoolSize`; không có ứng viên ⇒ 422 và vault giữ Draft; một vault tối đa 1 assignment hiệu lực.
+**Acceptance criteria:** không thể tự thụ hưởng; tổng phân bổ không vượt 100% kể cả request song song; random chỉ chọn người eligible và lưu `CandidatePoolSize`; không có ứng viên khi mở hồ sơ ⇒ 422/Admin xử lý, vault không bị ảnh hưởng; một vault tối đa 1 assignment hiệu lực.
 **Test requirements:** unit test từng điều kiện eligibility; random với `IRandomProvider` fake (chọn đúng index, không bao giờ chọn người bị loại); integration: nominate người không eligible ⇒ 422; 2 allocation song song ⇒ 1 bị 409; Beneficiary chưa có grant không thấy tài sản.
 
 ---
@@ -215,7 +215,7 @@ Kiến trúc: **Traditional 3-Layer** (API → BLL → DAL). Mỗi sprint theo c
 | --- | --- |
 | D1 | Runtime **.NET 10 LTS** (thay .NET 8 đã hết hỗ trợ) |
 | D2 | Subscription/Payment và Chat **để phase sau** |
-| D3 | Random Executor **khi Owner kích hoạt vault** (và khi cần thay thế) |
+| D3 | Random Executor khi Owner không chỉ định (và khi cần thay thế); không còn bước "kích hoạt vault" (vault tạo ra là `Active`), random diễn ra khi mở hồ sơ bàn giao nếu Owner chưa chọn (module Executor làm) |
 | D4 | LegalVerifier **do hệ thống phân công** (random eligible, không xung đột lợi ích) |
 | D5 | **Traditional 3-Layer Architecture**: `DigitalVault.API` → `DigitalVault.BLL` → `DigitalVault.DAL`, test project `DigitalVault.Tests`; không Clean Architecture/CQRS/MediatR/DDD/microservices |
 | D6 | DTO đặt ở BLL, API dùng lại làm request/response; repository theo nhóm nghiệp vụ + `IUnitOfWork` trong DAL |

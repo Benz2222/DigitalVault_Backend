@@ -16,6 +16,8 @@ public sealed record ExecutorCandidateSnapshot(
     bool HasEndedAssignmentOnVault,
     bool HasOpenAssignmentOnVault);
 
+public sealed record EligibleExecutorRow(int UserId, string FullName);
+
 public interface IExecutorAssignmentRepository
 {
     Task<ExecutorAssignment?> GetOpenByVaultAsync(int vaultId, CancellationToken ct = default);
@@ -33,6 +35,9 @@ public interface IExecutorAssignmentRepository
 
     Task<IReadOnlyList<ExecutorCandidateSnapshot>> GetEligibleCandidatesAsync(
         int vaultId, int maxActiveCases, DateTime now, CancellationToken ct = default);
+
+    Task<PagedRows<EligibleExecutorRow>> GetEligibleExecutorsPageAsync(
+        int ownerId, int? vaultId, int maxActiveCases, DateTime now, string? search, int page, int pageSize, CancellationToken ct = default);
 
     Task<ExecutorCandidateSnapshot?> GetCandidateSnapshotAsync(
         int userId, int vaultId, DateTime now, CancellationToken ct = default);

@@ -68,18 +68,16 @@ public sealed class ServiceUnavailableException : AppException
         : base(message, code, innerException) { }
 }
 
-/// <summary>Uploaded payload exceeds the configured maximum size; the API answers 413.</summary>
+/// <summary>An upload exceeds the size limit; the API answers 413.</summary>
 public sealed class PayloadTooLargeException : AppException
 {
-    public PayloadTooLargeException(string message = "The uploaded file exceeds the maximum allowed size.",
-        string code = "FILE_TOO_LARGE", Exception? innerException = null)
+    public PayloadTooLargeException(string message, string code = "PAYLOAD_TOO_LARGE", Exception? innerException = null)
         : base(message, code, innerException) { }
 }
 
-/// <summary>Uploaded file format or MIME type is not allowed; the API answers 415.</summary>
+/// <summary>An upload has a file type that is not allowed; the API answers 415.</summary>
 public sealed class UnsupportedMediaTypeException : AppException
 {
-    public UnsupportedMediaTypeException(string message = "The uploaded file type is not supported.",
-        string code = "UNSUPPORTED_MEDIA_TYPE", Exception? innerException = null)
+    public UnsupportedMediaTypeException(string message, string code = "UNSUPPORTED_FILE_TYPE", Exception? innerException = null)
         : base(message, code, innerException) { }
 }

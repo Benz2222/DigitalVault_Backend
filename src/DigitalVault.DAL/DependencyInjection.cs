@@ -1,6 +1,7 @@
 using DigitalVault.DAL.Context;
 using DigitalVault.DAL.Repositories.Implementations;
 using DigitalVault.DAL.Repositories.Interfaces;
+using DigitalVault.DAL.FileStore;
 using DigitalVault.DAL.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -45,12 +46,17 @@ public static class DependencyInjection
         services.AddScoped<ITwoFactorRepository, TwoFactorRepository>();
         services.AddScoped<IExternalLoginRepository, ExternalLoginRepository>();
         services.AddScoped<IVaultRepository, VaultRepository>();
+        services.AddScoped<IAssetRepository, AssetRepository>();
+        services.AddScoped<IAllocationRepository, AllocationRepository>();
+        services.AddScoped<IDocumentRepository, DocumentRepository>();
+        services.AddScoped<IOwnerHandoverRepository, OwnerHandoverRepository>();
         services.AddScoped<IExecutorAssignmentRepository, ExecutorAssignmentRepository>();
         services.AddScoped<IHandoverRequestRepository, HandoverRequestRepository>();
         services.AddScoped<IConversationRepository, ConversationRepository>();
         services.AddScoped<ILegalVerificationRepository, LegalVerificationRepository>();
         services.AddScoped<IProofOfLifeRepository, ProofOfLifeRepository>();
         services.AddScoped<INotificationRepository, NotificationRepository>();
+        services.AddScoped<IFileStorage, DbFileStorage>();
         return services;
     }
 }

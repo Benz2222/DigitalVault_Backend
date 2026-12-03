@@ -12,7 +12,7 @@ using Microsoft.Extensions.Options;
 
 namespace DigitalVault.BLL.Services.Handover;
 
-public sealed class ProofOfLifeService : IProofOfLifeService
+public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
 {
     private const int BatchSize = 50;
 
@@ -31,7 +31,7 @@ public sealed class ProofOfLifeService : IProofOfLifeService
     private readonly HandoverOptions _handoverOptions;
     private readonly ProofOfLifeOptions _polOptions;
 
-    public ProofOfLifeService(
+    public ProofOfLifeMonitorService(
         IProofOfLifeRepository proofOfLife,
         IVaultRepository vaults,
         IHandoverRequestRepository handoverRequests,
@@ -155,6 +155,7 @@ public sealed class ProofOfLifeService : IProofOfLifeService
             var request = new HandoverRequest
             {
                 VaultId = vault.VaultId,
+                Vault = vault,
                 ExecutorId = executorId,
                 CaseNumber = caseNumber,
                 OpenedByUserId = null,

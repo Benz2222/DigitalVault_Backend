@@ -40,19 +40,25 @@ public static class AuditActions
     public const string PendingAccountCleared = "Auth.PendingAccountCleared";
     public const string ProfileUpdated = "User.ProfileUpdated";
 
-    // Vault & Asset
+    // Vault, Asset & Owner
     public const string VaultCreated = "Vault.Created";
     public const string VaultUpdated = "Vault.Updated";
-    public const string VaultActivated = "Vault.Activated";
+    public const string VaultDeleted = "Vault.Deleted";
     public const string VaultClosed = "Vault.Closed";
-    public const string AssetCreated = "Vault.AssetCreated";
-    public const string AssetUpdated = "Vault.AssetUpdated";
-    public const string AssetRevoked = "Vault.AssetRevoked";
-    public const string AssetDocumentUploaded = "Vault.AssetDocumentUploaded";
-    public const string AssetDocumentDownloaded = "Vault.AssetDocumentDownloaded";
-    public const string AssetDocumentRevoked = "Vault.AssetDocumentRevoked";
-    public const string BeneficiaryAllocationUpdated = "Vault.BeneficiaryAllocationUpdated";
-    public const string BeneficiaryAllocationRevoked = "Vault.BeneficiaryAllocationRevoked";
+    public const string AssetCreated = "Asset.Created";
+    public const string AssetUpdated = "Asset.Updated";
+    public const string AssetDeleted = "Asset.Deleted";
+    public const string AssetSecretViewed = "Asset.SecretViewed";
+    public const string AllocationCreated = "Allocation.Created";
+    public const string AllocationUpdated = "Allocation.Updated";
+    public const string AllocationRevoked = "Allocation.Revoked";
+    public const string DocumentUploaded = "AssetDocument.Uploaded";
+    public const string DocumentDownloaded = "AssetDocument.Downloaded";
+    public const string DocumentDeleted = "AssetDocument.Removed";
+    public const string VaultInstructionsUpdated = "Vault.InstructionsUpdated";
+    public const string AssetInstructionsUpdated = "Asset.InstructionsUpdated";
+    public const string ProofOfLifeConfirmed = "ProofOfLife.Confirmed";
+    public const string ProofOfLifeSettingsUpdated = "ProofOfLife.SettingsUpdated";
 
     // Executor assignment
     public const string ExecutorNominated = "Executor.Nominated";
@@ -87,7 +93,7 @@ public static class AuditActions
     public const string LegalAdditionalInfoRequested = "Legal.AdditionalInfoRequested";
     public const string LegalSigned = "Legal.Signed";
 
-    // Proof of life
+    // Proof of life monitor
     public const string ProofOfLifeCheckedIn = "ProofOfLife.CheckedIn";
     public const string ProofOfLifeConfigUpdated = "ProofOfLife.ConfigUpdated";
     public const string ProofOfLifeReminderSent = "ProofOfLife.ReminderSent";
@@ -112,8 +118,8 @@ public sealed class AuditService : IAuditService
         _currentUser = currentUser;
     }
 
-    public void Record(string action, int? userId, bool success, int? entityId = null)
-        => Record(action, userId, success ? AuditResults.Success : AuditResults.Failure, entityId is null ? null : "User", entityId);
+    public void Record(string action, int? userId, bool success, int? entityId = null, string? entityType = null)
+        => Record(action, userId, success ? AuditResults.Success : AuditResults.Failure, entityId is null ? null : entityType ?? "User", entityId);
 
     public void Record(string action, int? userId, string result, string? entityType, int? entityId)
         => _repository.Add(new AuditLog
