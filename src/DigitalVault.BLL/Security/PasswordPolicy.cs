@@ -7,11 +7,15 @@ namespace DigitalVault.BLL.Security;
 public static class PasswordPolicy
 {
     /// <summary>Minimum length of a new password. Change it here only.</summary>
-    public const int MinLength = 20;
+    public const int MinLength = 12;
 
     public const int MaxLength = 128;
 
     public static string LengthMessage => $"Password must be {MinLength}-{MaxLength} characters long.";
+
+    /// <summary>OpenAPI description of a NEW password field.</summary>
+    public const string NewPasswordDescription =
+        "New password (length limits: see minLength/maxLength). Must contain at least 1 letter and 1 digit; a special character is not required.";
 
     public const string CompositionMessage = "Password must contain at least one letter and one digit.";
 

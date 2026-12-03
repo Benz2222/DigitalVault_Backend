@@ -19,8 +19,8 @@ public sealed class AuthUnitTests
     };
 
     [Theory]
-    [InlineData(19, false)]
-    [InlineData(20, true)]
+    [InlineData(11, false)]
+    [InlineData(12, true)]
     [InlineData(128, true)]
     [InlineData(129, false)]
     public void Given_Length_When_ValidatePassword_Then_BoundaryUsesNamedMinimum(int length, bool ok)
@@ -28,7 +28,7 @@ public sealed class AuthUnitTests
         var password = "a1" + new string('x', length - 2);
 
         Assert.Equal(ok, PasswordPolicy.Validate(password).Count == 0);
-        Assert.Equal(20, PasswordPolicy.MinLength);
+        Assert.Equal(12, PasswordPolicy.MinLength);
         Assert.Contains(PasswordPolicy.MinLength.ToString(), PasswordPolicy.LengthMessage);
     }
 
