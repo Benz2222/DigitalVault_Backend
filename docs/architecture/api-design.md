@@ -26,7 +26,8 @@ Mỗi module dưới đây ghi "Phụ thuộc" là các **service BLL** và **re
 | ID | GUID trong route |
 | Phân trang | Query `page` (≥1, mặc định 1), `pageSize` (1–100, mặc định 20). Response `{ items, page, pageSize, totalCount }` |
 | Lọc/sắp xếp | Query whitelist theo endpoint (ví dụ `status`, `search`, `sort=createdAt_desc`) |
-| Lỗi | ProblemDetails `{ type, title, status, code, traceId, errors? }` |
+| Lỗi | ProblemDetails `{ type, title, status, detail, code, traceId, errors? }` (`application/problem+json`) |
+| Tài liệu API | `/swagger/v1/swagger.json` (Development hoặc `Swagger__Enabled=true`) mô tả enum, giới hạn độ dài, mã thành công và mọi `code` lỗi theo endpoint (metadata từ BLL/`Swagger/ErrorCatalog.cs`; thêm `code` mới ở service thì cập nhật catalog) |
 | Concurrency | Resource có `ConcurrencyStamp` trả về dạng chuỗi Guid `version`; PUT/PATCH gửi lại `version` ⇒ lệch trả 409 |
 | Idempotency | POST chuyển trạng thái chỉ hợp lệ từ trạng thái nguồn ⇒ gọi lặp trả 409 `INVALID_STATE` |
 
