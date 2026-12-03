@@ -26,6 +26,9 @@ internal sealed class UserRepository : IUserRepository
             .Include(u => u.Roles)
             .FirstOrDefaultAsync(u => u.Email == normalizedEmail, ct);
 
+    public Task<User?> GetByEmailWithRolesAsync(string normalizedEmail, CancellationToken ct = default)
+        => _context.Users.Include(u => u.Roles).FirstOrDefaultAsync(u => u.Email == normalizedEmail, ct);
+
     public Task<User?> GetByIdWithRolesAsync(int userId, CancellationToken ct = default)
         => _context.Users.AsNoTracking()
             .Include(u => u.Roles)

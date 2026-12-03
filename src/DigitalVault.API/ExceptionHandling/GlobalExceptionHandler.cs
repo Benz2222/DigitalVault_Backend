@@ -54,6 +54,12 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             case BusinessRuleException e:
                 problem = Create(StatusCodes.Status422UnprocessableEntity, "Business rule violation", e.Message);
                 break;
+            case PayloadTooLargeException e:
+                problem = Create(StatusCodes.Status413PayloadTooLarge, "Payload Too Large", e.Message);
+                break;
+            case UnsupportedMediaTypeException e:
+                problem = Create(StatusCodes.Status415UnsupportedMediaType, "Unsupported Media Type", e.Message);
+                break;
             case ServiceUnavailableException e:
                 problem = Create(StatusCodes.Status503ServiceUnavailable, "Service Unavailable", e.Message);
                 break;

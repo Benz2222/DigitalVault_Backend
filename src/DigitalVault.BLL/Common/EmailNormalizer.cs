@@ -11,5 +11,5 @@ public static class EmailNormalizer
     public static bool IsPlausible(string normalizedEmail)
         => normalizedEmail.Length is > 0 and <= MaxLength
            && normalizedEmail.Contains('@')
-           && !normalizedEmail.Any(char.IsWhiteSpace);
+           && !normalizedEmail.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
 }

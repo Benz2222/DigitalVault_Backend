@@ -103,6 +103,7 @@ public static class ServiceCollectionExtensions
             AddIpPolicy(limiter, "auth", settings.Value.Auth);
             AddIpPolicy(limiter, "otp", settings.Value.Otp);
             AddUserPolicy(limiter, "sensitive", settings.Value.Sensitive);
+            AddUserPolicy(limiter, "upload", settings.Value.Upload);
             limiter.OnRejected = async (context, ct) =>
             {
                 if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
