@@ -7,7 +7,7 @@ namespace DigitalVault.BLL.Security;
 public static class PasswordPolicy
 {
     /// <summary>Minimum length of a new password. Change it here only.</summary>
-    public const int MinLength = 20;
+    public const int MinLength = 12;
 
     public const int MaxLength = 128;
 

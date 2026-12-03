@@ -12,7 +12,7 @@ namespace DigitalVault.Tests.TestInfrastructure;
 /// <summary>One migrated throw-away database + API host per test; helpers for the auth HTTP flow.</summary>
 public abstract class AuthTestBase : IAsyncLifetime
 {
-    /// <summary>Compliant with the new-password policy (20+ characters, letters and digits).</summary>
+    /// <summary>Compliant with the new-password policy (12+ characters, letters and digits).</summary>
     protected const string Password = "Correct-Horse-Battery-9";
 
     private readonly string _database = $"dv_auth_{Guid.NewGuid():N}";

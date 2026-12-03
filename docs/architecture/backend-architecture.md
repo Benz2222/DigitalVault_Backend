@@ -241,7 +241,7 @@ Options pattern + `ValidateOnStart()`: `JwtOptions`, `EncryptionOptions`, `Stora
 
 | Thành phần | Thiết kế | Layer |
 | --- | --- | --- |
-| Password | `PasswordHasher<User>` (PBKDF2) từ `Microsoft.Extensions.Identity.Core`; policy mật khẩu **mới** 20–128 ký tự, có chữ & số (hằng số duy nhất `PasswordPolicy.MinLength` trong BLL; login không áp dụng mức tối thiểu, chỉ giới hạn tối đa) | BLL/Security |
+| Password | `PasswordHasher<User>` (PBKDF2) từ `Microsoft.Extensions.Identity.Core`; policy mật khẩu **mới** 12–128 ký tự, có chữ & số (hằng số duy nhất `PasswordPolicy.MinLength` trong BLL; login không áp dụng mức tối thiểu, chỉ giới hạn tối đa) | BLL/Security |
 | Access token | JWT HS256 15 phút; claims `sub`, `email`, `role`, `sstamp`, `jti` | Phát token: BLL; validate: API |
 | Refresh token | 256-bit random, lưu SHA-256 hash, 7 ngày, xoay vòng; dùng lại token cũ thì revoke cả family | BLL + DAL |
 | Kiểm tra mỗi request | `OnTokenValidated`: user Active, không khóa, `SecurityStamp` khớp (cache ≤ 60s) | API gọi BLL |
