@@ -21,7 +21,7 @@ File này là "luật chơi" cho Claude Code và mọi subagent trong repository
 | ORM / DB | Entity Framework Core 10 (code-first, Fluent API, migrations), **PostgreSQL** (Npgsql) — local trong Docker, Supabase cho môi trường chung |
 | Auth | JWT Bearer (access token ngắn hạn) + refresh token xoay vòng, Google OIDC (ID token), 2FA (TOTP / Email OTP) |
 | Validation | FluentValidation ở API (hình thức) + business validation ở BLL |
-| Docs API | Swagger / OpenAPI (Swashbuckle) — chỉ bật ở Development |
+| Docs API | Swagger / OpenAPI (Swashbuckle) — bật ở Development, hoặc khi `Swagger__Enabled=true` (mặc định tắt) |
 | Test | xUnit, `WebApplicationFactory`, DB test cô lập |
 
 Danh sách package chính thức nằm trong `docs/architecture/backend-architecture.md`. Không thêm package ngoài danh sách khi chưa được duyệt.

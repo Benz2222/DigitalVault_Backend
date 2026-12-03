@@ -100,7 +100,7 @@ src/
     Authentication/               # JWT Bearer setup, OnTokenValidated (security stamp check)
     Authorization/                # Policies theo role, CurrentUser (đọc claims → BLL ICurrentUser)
     BackgroundJobs/               # ProofOfLifeJob, HandoverTimeoutJob, EmailDispatchJob
-    Swagger/                      # Bearer scheme, chỉ ở Development
+    Swagger/                      # Bearer scheme, chỉ ở Development hoặc khi Swagger:Enabled=true
     Extensions/                   # Đăng ký pipeline, rate limiter, CORS
     Program.cs
     appsettings.json              # chỉ giá trị mẫu, không secret
@@ -153,7 +153,7 @@ tests/
 - **Filters/Middleware:** exception handler, correlation id, security headers, rate limiting, validation filter.
 - **AuthN/AuthZ configuration:** JWT Bearer, các policy role. API cung cấp `ICurrentUser` (đọc từ claims) cho BLL qua DI. BLL không đọc `HttpContext`.
 - **Background jobs:** `BackgroundService` trong API, mỗi vòng tạo scope và gọi service của BLL.
-- **Swagger:** chỉ bật ở Development, có Bearer scheme.
+- **Swagger:** bật ở Development hoặc khi `Swagger:Enabled=true` (mặc định false), có Bearer scheme.
 
 ## 5. Business Logic Layer — `DigitalVault.BLL`
 
@@ -235,7 +235,7 @@ Options pattern + `ValidateOnStart()`: `JwtOptions`, `EncryptionOptions`, `Stora
 5. `UseCors()` với allowlist từ config.
 6. `UseAuthentication()`.
 7. `UseRateLimiter()` (đặt **sau** authentication để policy `sensitive` phân vùng theo claim `sub`; các policy theo IP không bị ảnh hưởng) → `UseAuthorization()`.
-8. `MapControllers()`. Swagger chỉ ở Development.
+8. `MapControllers()`. Swagger chỉ ở Development hoặc khi `Swagger:Enabled=true`.
 
 ## 9. Authentication & authorization
 
@@ -328,7 +328,7 @@ DB cho integration test: **PostgreSQL qua Testcontainers** (thay R7 = LocalDB sa
 | Project | Package | Lý do |
 | --- | --- | --- |
 | API | `Microsoft.AspNetCore.Authentication.JwtBearer` 10.0.15 | JWT (đã cài) |
-| API | `Swashbuckle.AspNetCore` 11.0.1 | Swagger (dev) (đã cài) |
+| API | `Swashbuckle.AspNetCore` 11.0.1 | Swagger (dev / `Swagger:Enabled`) (đã cài) |
 | API | `FluentValidation`, `FluentValidation.DependencyInjectionExtensions` 12.2.0 | API validation (đã cài) |
 | BLL | `Microsoft.Extensions.Identity.Core` 10.0.15 | `PasswordHasher<T>` (đã cài) |
 | BLL | `Microsoft.IdentityModel.JsonWebTokens` 8.25.0 | Phát JWT access token (`JsonWebTokenHandler`); cùng họ phiên bản với JwtBearer (đã cài, Auth phần 1) |

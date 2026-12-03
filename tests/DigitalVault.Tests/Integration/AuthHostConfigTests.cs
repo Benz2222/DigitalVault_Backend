@@ -90,6 +90,17 @@ public sealed class AuthHostConfigTests
     }
 
     [Fact]
+    public async Task Given_ProductionWithSwaggerEnabled_When_RequestSwagger_Then_Ok()
+    {
+        await using var factory = Host("Production", new() { ["Swagger:Enabled"] = "true" });
+        using var client = factory.CreateClient();
+
+        var swagger = await client.GetAsync("/swagger/v1/swagger.json");
+        Assert.Equal(HttpStatusCode.OK, swagger.StatusCode);
+        Assert.Contains("Bearer", await swagger.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task Given_DevelopmentConfigWithLocalOrigins_When_Preflight_Then_ViteAndCraOriginsAllowed()
     {
         // appsettings.Development.json carries the two local front-end origins; the test host must not override them.
