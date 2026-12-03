@@ -192,7 +192,7 @@ public sealed class VaultActivationServiceTests
     [Fact]
     public async Task ActivateAsync_WithIneligibleExistingAssignment_ReplacesAndRandomlyAssignsNewExecutor()
     {
-        var (sut, vaults, assignments, _, _, audit, tx, emails, clock) = CreateSut();
+        var (sut, vaults, assignments, _, audit, tx, emails, clock) = CreateSut();
         var vault = BuildReadyDraftVault();
         vaults.Vaults.Add(vault);
         var stale = new ExecutorAssignment
