@@ -149,7 +149,7 @@ public static class ServiceCollectionExtensions
                 AutoReplenishment = true,
             }));
 
-    /// <summary>Swagger services (the UI and document endpoints are only mapped in Development).</summary>
+    /// <summary>Swagger services (the UI and document endpoints are only mapped in Development or when Swagger:Enabled is true).</summary>
     public static IServiceCollection AddApiSwagger(this IServiceCollection services)
     {
         services.AddEndpointsApiExplorer();
