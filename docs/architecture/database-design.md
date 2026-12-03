@@ -60,7 +60,7 @@
 
 **Vaults** — `Id`, `OwnerId` FK Users, `Name nvarchar(100)`, `Description nvarchar(500)` null, `Status` (`Draft`, `Active`, `UnderHandover`, `Released`, `Closed`), `ActivatedAt`, `IsDeleted`, `DeletedAt`, `CreatedAt`, `UpdatedAt`, `RowVersion`. Index (`OwnerId`, `Status`). UNIQUE (`OwnerId`, `Name`) WHERE `IsDeleted = 0`.
 
-**VaultKeys** (DEK theo vault) — `Id`, `VaultId` FK, `WrappedKey varbinary(256)`, `KekVersion int`, `Algorithm nvarchar(20)` = `AES-256-GCM`, `Status` (`Active`, `Retired`), `CreatedAt`, `RetiredAt`. Filtered UNIQUE (`VaultId`) WHERE `Status = 'Active'`.
+**VaultKeys** (*đã thay bằng `ENCRYPTION_KEYS` theo tài sản, ADR-08*; DEK theo vault) — `Id`, `VaultId` FK, `WrappedKey varbinary(256)`, `KekVersion int`, `Algorithm nvarchar(20)` = `AES-256-GCM`, `Status` (`Active`, `Retired`), `CreatedAt`, `RetiredAt`. Filtered UNIQUE (`VaultId`) WHERE `Status = 'Active'`.
 
 **DigitalAssets** — `Id`, `VaultId` FK, `Name nvarchar(100)`, `Category` (`BankAccount`, `Cryptocurrency`, `EmailAccount`, `SocialMedia`, `CloudStorage`, `Credential`, `Document`, `Other`), `Description nvarchar(1000)` null (không nhạy cảm), `EncryptedPayload varbinary(max)` null (JSON bí mật: username, password, seed phrase, ghi chú… đã mã hóa), `VaultKeyId` FK (DEK dùng để mã hóa), `Status` (`Active`, `Archived`), `IsDeleted`, `DeletedAt`, `CreatedAt`, `UpdatedAt`, `RowVersion`. Index (`VaultId`, `Status`).
 
@@ -367,8 +367,8 @@ erDiagram
 | Mật khẩu | `PasswordHasher<T>` (PBKDF2) — không bao giờ lưu plain/encrypted |
 | Refresh token, OTP, invitation token | SHA-256 / HMAC-SHA256 hash; giá trị gốc chỉ gửi cho client/email một lần |
 | TOTP secret, số điện thoại | AES-256-GCM với key hệ thống (KEK version) |
-| Asset secrets (`EncryptedPayload`) | AES-256-GCM với **DEK của vault**; DEK được wrap bằng KEK (envelope). Format: `version(1) | nonce(12) | tag(16) | ciphertext` |
-| File asset | Mã hóa stream bằng DEK vault, lưu ngoài web root với `StorageKey` ngẫu nhiên; DB lưu SHA-256 bản gốc để kiểm toàn vẹn |
+| Asset secrets (`EncryptedPayload`) | AES-256-GCM với **DEK của tài sản** (`ENCRYPTION_KEYS`, ADR-08); DEK được wrap bằng KEK (envelope). Format: `version(1) | nonce(12) | tag(16) | ciphertext` |
+| File asset | Mã hóa bằng DEK tài sản (AES-256-GCM, AAD gắn asset và storage key), lưu trong PostgreSQL (bảng `STORED_FILES`, khóa `StorageKey` ngẫu nhiên, không phải thư mục ngoài); DB lưu SHA-256 bản gốc để kiểm toàn vẹn. Tổng dung lượng mỗi Owner tối đa 100 MB (kể cả file đã thu hồi) |
 | File bằng chứng bàn giao | Mã hóa bằng key hệ thống (không phụ thuộc DEK Owner) |
 | KEK | Chỉ trong secrets (User Secrets/env/Key Vault), có version để xoay |
 | Không lưu | CCCD/số định danh (không cần cho MVP — giảm rủi ro PII), nội dung OTP, mật khẩu Google |

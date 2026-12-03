@@ -19,6 +19,9 @@ public interface IUserRepository
     /// <summary>Tracked user with Authentication and Roles loaded.</summary>
     Task<User?> GetByEmailForLoginAsync(string normalizedEmail, CancellationToken ct = default);
 
+    /// <summary>Tracked user with Roles loaded (so a role can be added).</summary>
+    Task<User?> GetByEmailWithRolesAsync(string normalizedEmail, CancellationToken ct = default);
+
     /// <summary>Untracked user with Roles loaded.</summary>
     Task<User?> GetByIdWithRolesAsync(int userId, CancellationToken ct = default);
 
