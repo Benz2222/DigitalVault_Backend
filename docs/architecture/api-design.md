@@ -26,7 +26,8 @@ Mỗi module dưới đây ghi "Phụ thuộc" là các **service BLL** và **re
 | ID | GUID trong route |
 | Phân trang | Query `page` (≥1, mặc định 1), `pageSize` (1–100, mặc định 20). Response `{ items, page, pageSize, totalCount }` |
 | Lọc/sắp xếp | Query whitelist theo endpoint (ví dụ `status`, `search`, `sort=createdAt_desc`) |
-| Lỗi | ProblemDetails `{ type, title, status, code, traceId, errors? }` |
+| Lỗi | ProblemDetails `{ type, title, status, detail, code, traceId, errors? }` (`application/problem+json`) |
+| Tài liệu API | `/swagger/v1/swagger.json` (Development hoặc `Swagger__Enabled=true`) mô tả enum, giới hạn độ dài, mã thành công và mọi `code` lỗi theo endpoint (metadata từ BLL/`Swagger/ErrorCatalog.cs`; thêm `code` mới ở service thì cập nhật catalog) |
 | Concurrency | Resource có `ConcurrencyStamp` trả về dạng chuỗi Guid `version`; PUT/PATCH gửi lại `version` ⇒ lệch trả 409 |
 | Idempotency | POST chuyển trạng thái chỉ hợp lệ từ trạng thái nguồn ⇒ gọi lặp trả 409 `INVALID_STATE` |
 
@@ -75,7 +76,7 @@ Mỗi module dưới đây ghi "Phụ thuộc" là các **service BLL** và **re
 
 **Đã implement (Login hoàn chỉnh, 02/12/2026):** toàn bộ bảng trên (`register`, `verify-email`, `resend-verification`, `login`, `2fa/verify`, `2fa/resend`, `google`, `refresh`, `logout`, `password/forgot`, `password/reset`) và toàn bộ §3 trừ `GET /me/activity` (để sau). `id`/`userId` là số nguyên (khóa `int`), không phải GUID. Hình dạng request/response và mã lỗi chi tiết của phần 2/3 nằm ở "Hợp đồng chi tiết (phần 2/3)" cuối §3. `register` trả 201 không kèm `Location` (chưa có endpoint đọc user theo id). Rate limit: `register/login/refresh/logout` dùng policy `auth` (10/phút/IP), `verify-email/resend-verification` dùng `otp` (5/phút/IP); vượt giới hạn ⇒ 429 `RATE_LIMITED` + `Retry-After`.
 
-**Mật khẩu mới (register, sau này reset/change):** 20–128 ký tự, có ít nhất một chữ và một chữ số (một hằng số `PasswordPolicy.MinLength` trong BLL). `login` **không** áp dụng mức tối thiểu (chỉ tối đa 128), nên mật khẩu ngắn sai vẫn trả 401 `INVALID_CREDENTIALS`.
+**Mật khẩu mới (register, sau này reset/change):** 12–128 ký tự, có ít nhất một chữ và một chữ số (một hằng số `PasswordPolicy.MinLength` trong BLL). `login` **không** áp dụng mức tối thiểu (chỉ tối đa 128), nên mật khẩu ngắn sai vẫn trả 401 `INVALID_CREDENTIALS`.
 
 **Mã lỗi Auth** (ProblemDetails `code`):
 

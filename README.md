@@ -39,7 +39,7 @@ The quick start above needs **no auth setup**:
 - Without SMTP settings, verification emails are written as text files to `src/DigitalVault.API/App_Data/mail/` (git-ignored; change
   with `Email:DropDirectory`). The file contains the 6-digit code; the application log never does. In the containerised API
   (non-root) the folder is `/tmp/digitalvault-mail`: `docker compose exec api sh -c "cat /tmp/digitalvault-mail/*"`.
-- New passwords must be 20-128 characters with at least one letter and one digit (`PasswordPolicy.MinLength`); login accepts any
+- New passwords must be 12-128 characters with at least one letter and one digit (`PasswordPolicy.MinLength`); login accepts any
   length up to 128 so a wrong short password is a normal 401.
 - Swagger UI is at `/swagger` (Development, or any environment with `Swagger__Enabled=true`; off by default). Browsers on `http://localhost:5173` and `http://localhost:3000` are allowed by CORS.
 

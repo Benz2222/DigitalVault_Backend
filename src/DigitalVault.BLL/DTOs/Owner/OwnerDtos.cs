@@ -1,7 +1,10 @@
+using DigitalVault.BLL.DTOs.Common;
+
 namespace DigitalVault.BLL.DTOs.Owner;
 
 /// <param name="Status">Active, Warning, Triggered or Paused. Before the first confirmation: defaults, with null dates.</param>
-public sealed record ProofOfLifeDto(int IntervalDays, int GraceDays, DateTime? LastConfirmedAt, DateTime? NextDueAt, string Status);
+public sealed record ProofOfLifeDto(int IntervalDays, int GraceDays, DateTime? LastConfirmedAt, DateTime? NextDueAt,
+    [property: ApiValues(ApiValueSets.ProofOfLifeStatuses)] string Status);
 
 public sealed record UpdateProofOfLifeSettingsRequest(int IntervalDays, int GraceDays);
 
@@ -17,7 +20,9 @@ public sealed record ExecutorAssignmentDto(
     int Id,
     int ExecutorId,
     string ExecutorName,
+    [property: ApiValues(ApiValueSets.ExecutorAssignmentMethods)]
     string Method,
+    [property: ApiValues(ApiValueSets.ExecutorAssignmentStatuses)]
     string Status,
     DateTime AssignedAt,
     DateTime? RespondedAt,
@@ -31,7 +36,9 @@ public sealed record OwnerHandoverCaseDto(
     int Id,
     int VaultId,
     string VaultName,
+    [property: ApiValues(ApiValueSets.HandoverRequestTypes)]
     string RequestType,
+    [property: ApiValues(ApiValueSets.HandoverRequestStatuses)]
     string Status,
     DateTime InitiatedAt,
     DateTime? SubmittedAt,
