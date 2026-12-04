@@ -105,6 +105,8 @@ public static class AuditActions
     public const string BeneficiaryAssetViewed = "Beneficiary.AssetViewed";
     public const string BeneficiaryDocumentDownloaded = "Beneficiary.DocumentDownloaded";
     public const string BeneficiaryReceiptConfirmed = "Beneficiary.ReceiptConfirmed";
+    public const string BeneficiaryStepUpVerified = "Beneficiary.StepUpVerified";
+    public const string BeneficiaryRemoved = "Beneficiary.Removed";
 }
 
 public sealed class AuditService : IAuditService

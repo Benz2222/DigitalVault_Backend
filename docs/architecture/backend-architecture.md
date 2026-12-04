@@ -306,6 +306,7 @@ MVP chạy một instance. Nếu chạy nhiều instance cần thêm khóa DB ho
 | `auth` | login, register, google, refresh, password reset | 10 req/phút/IP |
 | `otp` | gửi/verify OTP, quên/đặt lại mật khẩu, 2FA verify/resend, các endpoint xin mã email | 5 req/phút/IP |
 | `sensitive` | đổi/đặt mật khẩu, bật/tắt 2FA, thu hồi phiên | 10 req/phút/user (`RateLimiting:Sensitive`) |
+| `inheritance` | Beneficiary đọc secret/download tài liệu được cấp (`GET /beneficiary/inheritances/{grantId}` và `.../documents/{documentId}/content`) | 30 req/phút/user (`RateLimiting:Inheritance`) |
 | `upload` | endpoint upload | 20 req/giờ/user |
 | `default` | còn lại | 120 req/phút/user |
 

@@ -111,6 +111,39 @@ public sealed class AllocationService : IAllocationService
         }, ct: ct);
     }
 
+    public async Task<IReadOnlyList<VaultBeneficiaryDto>> ListBeneficiariesAsync(int vaultId, CancellationToken ct = default)
+    {
+        var ownerId = _currentUser.RequireUserId();
+        _ = await _vaults.GetOwnedAsync(vaultId, ownerId, ct) ?? throw new NotFoundException();
+        var rows = await _allocations.GetBeneficiariesInVaultAsync(vaultId, ownerId, ct);
+        return rows.Select(r => new VaultBeneficiaryDto(r.BeneficiaryId, r.FullName, r.Email, r.AssetCount, r.TotalPercentage)).ToList();
+    }
+
+    public async Task RemoveBeneficiaryAsync(int vaultId, int beneficiaryId, CancellationToken ct = default)
+    {
+        var ownerId = _currentUser.RequireUserId();
+        await _tx.ExecuteAsync(async token =>
+        {
+            var vault = await _vaults.GetOwnedForUpdateAsync(vaultId, ownerId, token) ?? throw new NotFoundException();
+            var active = await _allocations.GetActiveForBeneficiaryForUpdateAsync(vaultId, beneficiaryId, ownerId, token);
+            if (active.Count == 0)
+            {
+                throw new NotFoundException();
+            }
+
+            await _guard.EnsureEditableAsync(vault, token);
+
+            foreach (var allocation in active)
+            {
+                allocation.Status = BeneficiaryAssignmentStatus.Revoked; // the Beneficiary role stays
+                _assets.Touch(allocation.Asset);
+                _audit.Record(AuditActions.AllocationRevoked, ownerId, true, allocation.AssignmentId, "BeneficiaryAssignment");
+            }
+
+            _audit.Record(AuditActions.BeneficiaryRemoved, ownerId, true, vault.VaultId, "Vault");
+        }, ct: ct);
+    }
+
     public async Task<IReadOnlyList<VaultAllocationCreatedDto>> CreateForVaultAsync(int vaultId, AllocationRequest request, CancellationToken ct = default)
     {
         var ownerId = _currentUser.RequireUserId();
