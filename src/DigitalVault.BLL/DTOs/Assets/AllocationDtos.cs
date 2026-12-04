@@ -18,3 +18,6 @@ public sealed record VaultAllocationsDto(int VaultId, IReadOnlyList<AssetAllocat
 
 /// <summary>An allocation created by "add a person to the whole vault", with the asset it belongs to.</summary>
 public sealed record VaultAllocationCreatedDto(int AssetId, string AssetName, AllocationDto Allocation);
+
+/// <summary>A person with Active allocations in the vault. <c>BeneficiaryId</c> is the user id.</summary>
+public sealed record VaultBeneficiaryDto(int BeneficiaryId, string FullName, string Email, int AssetCount, decimal TotalPercentage);

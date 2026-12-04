@@ -6,6 +6,7 @@ using DigitalVault.BLL.Interfaces;
 using DigitalVault.BLL.Security;
 using DigitalVault.BLL.Seed;
 using DigitalVault.BLL.Services.Auth;
+using DigitalVault.BLL.Services.Beneficiary;
 using DigitalVault.BLL.Services.Common;
 using DigitalVault.BLL.Services.Executor;
 using DigitalVault.BLL.Services.Handover;
@@ -64,6 +65,7 @@ public static class DependencyInjection
         services.AddScoped<ITwoFactorService, TwoFactorService>();
         services.AddScoped<ITokenValidationService, TokenValidationService>();
         services.AddScoped<INotificationService, NotificationService>();
+        services.AddScoped<INotificationQueryService, NotificationQueryService>();
 
         // Owner & Vaults
         services.AddSingleton<AssetSecretProtector>();
@@ -77,6 +79,11 @@ public static class DependencyInjection
         services.AddScoped<IProofOfLifeService, ProofOfLifeService>();
         services.AddScoped<IActivityService, ActivityService>();
         services.AddScoped<IOwnerHandoverService, OwnerHandoverService>();
+        services.AddScoped<IOwnerOverviewService, OwnerOverviewService>();
+
+        // Beneficiary access
+        services.AddScoped<IBeneficiaryStepUpService, BeneficiaryStepUpService>();
+        services.AddScoped<IBeneficiaryAccessService, BeneficiaryAccessService>();
 
         // Executor, Legal & Handover
         services.AddScoped<IExecutorSelectionService, ExecutorSelectionService>();

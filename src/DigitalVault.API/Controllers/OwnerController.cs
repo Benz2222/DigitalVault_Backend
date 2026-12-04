@@ -27,6 +27,11 @@ public sealed class OwnerController : ControllerBase
         _handovers = handovers;
     }
 
+    /// <summary>Counts of vaults, assets, allocation state, executors, open handover cases, plus proof of life.</summary>
+    [HttpGet("dashboard")]
+    public async Task<ActionResult<OwnerDashboardDto>> Dashboard([FromServices] IOwnerOverviewService overview, CancellationToken ct)
+        => Ok(await overview.GetDashboardAsync(ct));
+
     [HttpGet("proof-of-life")]
     public async Task<ActionResult<ProofOfLifeDto>> GetProofOfLife(CancellationToken ct)
         => Ok(await _proofOfLife.GetAsync(ct));

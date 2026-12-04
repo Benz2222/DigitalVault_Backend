@@ -34,6 +34,9 @@ public sealed class OtpOptions
     public int MaxAttempts { get; set; } = 5;
 
     public int ResendCooldownSeconds { get; set; } = 60;
+
+    /// <summary>How long a verified beneficiary step-up stays valid.</summary>
+    public int StepUpValidMinutes { get; set; } = 15;
 }
 
 public sealed class SmtpOptions

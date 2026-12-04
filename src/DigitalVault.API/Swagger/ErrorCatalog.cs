@@ -50,11 +50,22 @@ public static class ErrorCatalog
         // ---- owner
         ["Owner.ConfirmProofOfLife"] = Errors("409 HANDOVER_IN_PROGRESS"),
 
+        // ---- beneficiary
+        ["Beneficiary.VerifyStepUp"] = Errors("400 INVALID_OTP"),
+        ["Beneficiary.Inheritances"] = Errors("403 STEP_UP_REQUIRED"),
+        ["Beneficiary.Inheritance"] = Errors("403 STEP_UP_REQUIRED"),
+        ["Beneficiary.InheritanceDocuments"] = Errors("403 STEP_UP_REQUIRED"),
+        ["Beneficiary.DownloadInheritanceDocument"] = new(200, new Dictionary<int, string[]> { [403] = ["STEP_UP_REQUIRED"] }, IsFile: true),
+
+        // ---- notifications
+        ["Notifications.MarkRead"] = Doc(204),
+        ["Notifications.MarkAllRead"] = Doc(204),
+
         // ---- vaults
         ["Vaults.Create"] = Doc(201),
         ["Vaults.Update"] = Errors($"409 CONCURRENCY_CONFLICT {Editable}"),
         ["Vaults.UpdateHandoverInstructions"] = Errors($"409 CONCURRENCY_CONFLICT {Editable}"),
-        ["Vaults.Delete"] = Doc(204, $"409 {Editable}"),
+        ["Vaults.Delete"] = Doc(204, $"409 CONCURRENCY_CONFLICT {Editable}"),
 
         // ---- assets
         ["Assets.Create"] = Doc(201, $"409 DUPLICATE_BENEFICIARY {Editable}", $"422 {Beneficiary}"),
@@ -66,6 +77,7 @@ public static class ErrorCatalog
         // ---- allocations
         ["Allocations.Update"] = Errors($"409 CONCURRENCY_CONFLICT {Editable}", "422 ALLOCATION_EXCEEDS_100"),
         ["Allocations.Revoke"] = Doc(204, $"409 {Editable}"),
+        ["Allocations.RemoveBeneficiary"] = Doc(204, $"409 {Editable}"),
         ["Allocations.CreateForVault"] = Doc(201, $"409 DUPLICATE_BENEFICIARY {Editable}", $"422 VAULT_HAS_NO_ASSETS {Beneficiary}"),
 
         // ---- documents
