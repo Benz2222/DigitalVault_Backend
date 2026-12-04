@@ -35,6 +35,19 @@ public sealed class AllocationsController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>People with Active allocations in the vault. <c>beneficiaryId</c> is the user id.</summary>
+    [HttpGet("beneficiaries")]
+    public async Task<ActionResult<IReadOnlyList<VaultBeneficiaryDto>>> ListBeneficiaries(int vaultId, CancellationToken ct)
+        => Ok(await _allocations.ListBeneficiariesAsync(vaultId, ct));
+
+    /// <summary>Revokes every Active allocation of that person in the vault.</summary>
+    [HttpDelete("beneficiaries/{beneficiaryId:int}")]
+    public async Task<IActionResult> RemoveBeneficiary(int vaultId, int beneficiaryId, CancellationToken ct)
+    {
+        await _allocations.RemoveBeneficiaryAsync(vaultId, beneficiaryId, ct);
+        return NoContent();
+    }
+
     /// <summary>Adds one person to every Active asset of the vault (all or nothing).</summary>
     [HttpPost("beneficiary-allocations")]
     public async Task<ActionResult<IReadOnlyList<VaultAllocationCreatedDto>>> CreateForVault(int vaultId, AllocationRequest request, CancellationToken ct)

@@ -12,8 +12,17 @@ public sealed record VaultAllocationRow(
     decimal Allocation,
     Guid ConcurrencyStamp);
 
+/// <summary>A person with at least one Active allocation in the vault.</summary>
+public sealed record VaultBeneficiaryRow(int BeneficiaryId, string FullName, string Email, int AssetCount, decimal TotalPercentage);
+
 public interface IAllocationRepository
 {
+    /// <summary>People with Active allocations on Active assets of the owner's vault (read only), by name.</summary>
+    Task<IReadOnlyList<VaultBeneficiaryRow>> GetBeneficiariesInVaultAsync(int vaultId, int ownerId, CancellationToken ct = default);
+
+    /// <summary>Tracked Active allocations of one person on Active assets of the owner's vault (with Asset loaded).</summary>
+    Task<List<BeneficiaryAssignment>> GetActiveForBeneficiaryForUpdateAsync(int vaultId, int beneficiaryId, int ownerId, CancellationToken ct = default);
+
     /// <summary>Active allocations on Active assets of the owner's vault (read only), ordered by asset then allocation id.</summary>
     Task<IReadOnlyList<VaultAllocationRow>> GetActiveInVaultAsync(int vaultId, int ownerId, CancellationToken ct = default);
 
