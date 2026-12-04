@@ -27,6 +27,17 @@ public interface IVaultRepository
     /// <summary>Tracked vault of the owner, or null.</summary>
     Task<Vault?> GetOwnedForUpdateAsync(int vaultId, int ownerId, CancellationToken ct = default);
 
+    /// <summary>Tracked vault of the owner with Owner navigation loaded, or null.</summary>
+    Task<Vault?> GetOwnedWithOwnerAsync(int vaultId, int ownerId, CancellationToken ct = default);
+
+    Task<Vault?> GetByIdWithOwnerAsync(int vaultId, CancellationToken ct = default);
+
+    Task<Vault?> GetOwnedByNameAsync(int ownerId, string vaultName, CancellationToken ct = default);
+
+    Task<List<Vault>> GetActiveVaultsByOwnerAsync(int ownerId, CancellationToken ct = default);
+
+    Task<List<BeneficiaryAssignment>> GetActiveAllocationsForVaultAsync(int vaultId, CancellationToken ct = default);
+
     /// <summary>True when the vault has a handover request that is still in flight.</summary>
     Task<bool> HasOpenHandoverAsync(int vaultId, CancellationToken ct = default);
 
@@ -34,6 +45,12 @@ public interface IVaultRepository
     Task<bool> IsOpenExecutorAsync(int vaultId, int userId, CancellationToken ct = default);
 
     void Add(Vault vault);
+
+    void AddAsset(DigitalAsset asset);
+
+    void AddEncryptionKey(EncryptionKey key);
+
+    void AddBeneficiaryAssignment(BeneficiaryAssignment assignment);
 
     /// <summary>Forces a new concurrency stamp on save, so concurrent writers of the same vault conflict.</summary>
     void Touch(Vault vault);

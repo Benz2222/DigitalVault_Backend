@@ -25,3 +25,15 @@ public sealed class AccessLogQuery : PagingQuery
     /// <summary>Optional inclusive upper bound.</summary>
     public DateTime? To { get; set; }
 }
+
+public sealed class ExecutorAssignmentFilterQuery : PagingQuery
+{
+    public string? Status { get; set; }
+}
+
+public sealed class EligibleExecutorsQuery : PagingQuery
+{
+    public int? VaultId { get; set; }
+
+    public string? Search { get; set; }
+}

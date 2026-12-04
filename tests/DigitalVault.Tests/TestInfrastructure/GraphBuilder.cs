@@ -123,6 +123,7 @@ public sealed class GraphBuilder
     {
         VaultId = vaultId,
         ExecutorId = executorId,
+        CaseNumber = "CASE-" + Unique()[..12],
         RequestType = HandoverRequestType.ExecutorReport,
         Status = status,
         InitiatedAt = T0,
@@ -155,7 +156,10 @@ public sealed class GraphBuilder
     {
         RequestId = requestId,
         VerifierId = verifierId,
+        Round = 1,
         Status = LegalVerificationStatus.Pending,
+        AssignmentMethod = VerifierAssignmentMethod.SystemRandom,
+        CandidatePoolSize = 1,
         SubmittedAt = T0,
     };
 
@@ -163,7 +167,7 @@ public sealed class GraphBuilder
     {
         HandoverId = handoverId,
         BeneficiaryId = beneficiaryId,
-        Status = "Confirmed",
+        Status = BeneficiaryReceiptStatus.Confirmed,
         ConfirmedAt = T0,
     };
 
@@ -183,6 +187,33 @@ public sealed class GraphBuilder
         Action = "TestAction",
         Result = "Success",
         Timestamp = T0,
+    };
+
+    public static Conversation NewConversation(int? requestId) => new()
+    {
+        RequestId = requestId,
+        Title = requestId.HasValue ? $"Case {requestId.Value}" : "General",
+        Type = ConversationType.HandoverReview,
+    };
+
+    public static Message NewMessage(
+        int conversationId,
+        int senderId,
+        string? content = "Hello",
+        int? handoverDocumentId = null) => new()
+    {
+        ConversationId = conversationId,
+        SenderId = senderId,
+        Content = content,
+        HandoverDocumentId = handoverDocumentId,
+        MessageType = (content is not null, handoverDocumentId is not null) switch
+        {
+            (true, true) => MessageType.TextWithAttachment,
+            (false, true) => MessageType.Attachment,
+            _ => MessageType.Text,
+        },
+        SentAt = T0,
+        IsRead = false,
     };
 
     // ---- saved convenience graph builders ----

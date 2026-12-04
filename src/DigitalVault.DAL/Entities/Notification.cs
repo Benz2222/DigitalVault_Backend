@@ -9,7 +9,9 @@ public partial class Notification : IHasCreatedAt
 
     public int UserId { get; set; }
 
-    public int? HandoverId { get; set; }
+    public string? RelatedEntityType { get; set; }
+
+    public int? RelatedEntityId { get; set; }
 
     public string Type { get; set; } = null!;
 
@@ -20,8 +22,6 @@ public partial class Notification : IHasCreatedAt
     public bool IsRead { get; set; }
 
     public DateTime CreatedAt { get; set; }
-
-    public virtual HandoverCase? Handover { get; set; }
 
     public virtual User User { get; set; } = null!;
 }

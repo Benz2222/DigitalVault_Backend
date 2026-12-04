@@ -82,3 +82,54 @@ public sealed class ValidationFilter : IAsyncActionFilter
     private static string ToCamelCase(string name)
         => string.IsNullOrEmpty(name) ? name : char.ToLowerInvariant(name[0]) + name[1..];
 }
+
+internal static class RequestModelValidator
+{
+    public static async Task ValidateAsync<T>(HttpContext httpContext, T model, CancellationToken ct)
+        where T : class
+    {
+        var errors = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+
+        foreach (var property in typeof(T).GetProperties())
+        {
+            if (property.PropertyType == typeof(string) && property.GetIndexParameters().Length == 0
+                && property.GetValue(model) is string text && text.Contains('\0'))
+            {
+                var key = ToCamelCase(property.Name);
+                if (!errors.TryGetValue(key, out var list))
+                {
+                    errors[key] = list = [];
+                }
+
+                list.Add("The value contains characters that are not allowed.");
+            }
+        }
+
+        if (httpContext.RequestServices.GetService(typeof(IValidator<T>)) is IValidator<T> validator)
+        {
+            var result = await validator.ValidateAsync(model, ct);
+            foreach (var failure in result.Errors)
+            {
+                var key = string.IsNullOrEmpty(failure.PropertyName)
+                    ? "request"
+                    : ToCamelCase(failure.PropertyName);
+                if (!errors.TryGetValue(key, out var list))
+                {
+                    errors[key] = list = [];
+                }
+
+                list.Add(failure.ErrorMessage);
+            }
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(
+                "One or more validation errors occurred.",
+                errors.ToDictionary(e => e.Key, e => e.Value.Distinct().ToArray()));
+        }
+    }
+
+    private static string ToCamelCase(string name)
+        => string.IsNullOrEmpty(name) ? name : char.ToLowerInvariant(name[0]) + name[1..];
+}

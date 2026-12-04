@@ -133,6 +133,7 @@ public sealed class AuthApiFactory : WebApplicationFactory<Program>
     public static Dictionary<string, string?> Defaults() => new()
     {
         ["Database:MigrateOnStartup"] = "true",
+        ["Database:SeedDevData"] = "false",
         ["Jwt:SigningKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)),
         ["Otp:HashKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)),
         ["Smtp:Host"] = "smtp.test.invalid",
@@ -140,6 +141,7 @@ public sealed class AuthApiFactory : WebApplicationFactory<Program>
         ["RateLimiting:Auth:PermitLimit"] = "1000",
         ["RateLimiting:Otp:PermitLimit"] = "1000",
         ["RateLimiting:Sensitive:PermitLimit"] = "1000",
+        ["RateLimiting:Upload:PermitLimit"] = "1000",
         ["Encryption:Keks:1"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
         ["Encryption:CurrentKekVersion"] = "1",
         ["Google:ClientId"] = "test-client-id.apps.googleusercontent.com",

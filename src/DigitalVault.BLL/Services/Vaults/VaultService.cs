@@ -19,30 +19,36 @@ public sealed class VaultService : IVaultService
     private readonly IVaultRepository _vaults;
     private readonly IAssetRepository _assets;
     private readonly IDocumentRepository _documents;
+    private readonly IExecutorAssignmentRepository _executorAssignments;
     private readonly VaultChangeGuard _guard;
     private readonly IEncryptionService _encryption;
     private readonly IAuditService _audit;
     private readonly ITransactionManager _tx;
     private readonly ICurrentUser _currentUser;
+    private readonly IClock _clock;
 
     public VaultService(
         IVaultRepository vaults,
         IAssetRepository assets,
         IDocumentRepository documents,
+        IExecutorAssignmentRepository executorAssignments,
         VaultChangeGuard guard,
         IEncryptionService encryption,
         IAuditService audit,
         ITransactionManager tx,
-        ICurrentUser currentUser)
+        ICurrentUser currentUser,
+        IClock clock)
     {
         _vaults = vaults;
         _assets = assets;
         _documents = documents;
+        _executorAssignments = executorAssignments;
         _guard = guard;
         _encryption = encryption;
         _audit = audit;
         _tx = tx;
         _currentUser = currentUser;
+        _clock = clock;
     }
 
     public async Task<PagedResult<VaultDto>> ListAsync(string? status, int page, int pageSize, CancellationToken ct = default)
@@ -212,6 +218,14 @@ public sealed class VaultService : IVaultService
             foreach (var document in await _documents.GetActiveByVaultForUpdateAsync(vault.VaultId, token))
             {
                 document.Status = AssetDocumentStatus.Revoked; // the encrypted blob is kept
+            }
+
+            var openAssignment = await _executorAssignments.GetOpenByVaultAsync(vault.VaultId, token);
+            if (openAssignment is not null)
+            {
+                openAssignment.Status = ExecutorAssignmentStatus.Revoked;
+                openAssignment.EndedAt = _clock.UtcNow;
+                openAssignment.EndReason = "Vault closed by owner.";
             }
 
             vault.Status = VaultStatus.Closed;
