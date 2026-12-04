@@ -2,11 +2,13 @@ using DigitalVault.API.Authorization;
 using DigitalVault.API.Models;
 using DigitalVault.BLL.DTOs.Assets;
 using DigitalVault.BLL.DTOs.Common;
-using DigitalVault.BLL.DTOs.Owner;
+using DigitalVault.BLL.DTOs.Executor;
 using DigitalVault.BLL.DTOs.Vaults;
 using DigitalVault.BLL.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using ExecAssignmentDto = DigitalVault.BLL.DTOs.Executor.ExecutorAssignmentDto;
+using ExecVaultExecutorDto = DigitalVault.BLL.DTOs.Executor.VaultExecutorDto;
 
 namespace DigitalVault.API.Controllers;
 
@@ -17,12 +19,10 @@ namespace DigitalVault.API.Controllers;
 public sealed class VaultsController : ControllerBase
 {
     private readonly IVaultService _vaults;
-    private readonly IOwnerHandoverService _handovers;
 
-    public VaultsController(IVaultService vaults, IOwnerHandoverService handovers)
+    public VaultsController(IVaultService vaults)
     {
         _vaults = vaults;
-        _handovers = handovers;
     }
 
     [HttpGet]
@@ -63,8 +63,26 @@ public sealed class VaultsController : ControllerBase
 
     /// <summary>The vault's current (Pending/Active) executor assignment or null, plus the history.</summary>
     [HttpGet("{vaultId:int}/executor")]
-    public async Task<ActionResult<VaultExecutorDto>> GetExecutor(int vaultId, CancellationToken ct)
-        => Ok(await _handovers.GetVaultExecutorAsync(vaultId, ct));
+    public async Task<ActionResult<ExecVaultExecutorDto>> GetExecutor(
+        int vaultId,
+        [FromServices] IExecutorService executors,
+        CancellationToken ct)
+        => Ok(await executors.GetVaultExecutorAsync(vaultId, ct));
+
+    [HttpPut("{vaultId:int}/executor")]
+    public async Task<ActionResult<ExecAssignmentDto>> NominateExecutor(
+        int vaultId,
+        NominateExecutorRequest request,
+        [FromServices] IExecutorService executors,
+        CancellationToken ct)
+        => Ok(await executors.NominateAsync(vaultId, request, ct));
+
+    [HttpDelete("{vaultId:int}/executor")]
+    public async Task<ActionResult<ExecVaultExecutorDto>> RevokeExecutor(
+        int vaultId,
+        [FromServices] IExecutorService executors,
+        CancellationToken ct)
+        => Ok(await executors.RevokeAsync(vaultId, ct));
 
     [HttpDelete("{vaultId:int}")]
     public async Task<IActionResult> Delete(int vaultId, CancellationToken ct)

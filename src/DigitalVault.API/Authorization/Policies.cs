@@ -11,6 +11,8 @@ public static class Policies
     public const string RequireExecutor = nameof(RequireExecutor);
     public const string RequireBeneficiary = nameof(RequireBeneficiary);
     public const string RequireLegalVerifier = nameof(RequireLegalVerifier);
+    public const string RequireHandoverTimeline = nameof(RequireHandoverTimeline);
+    public const string RequireHandoverConversation = nameof(RequireHandoverConversation);
 
     public static void Register(AuthorizationOptions options)
     {
@@ -19,5 +21,11 @@ public static class Policies
         options.AddPolicy(RequireExecutor, p => p.RequireRole(RoleNames.Executor));
         options.AddPolicy(RequireBeneficiary, p => p.RequireRole(RoleNames.Beneficiary));
         options.AddPolicy(RequireLegalVerifier, p => p.RequireRole(RoleNames.LegalVerifier));
+        options.AddPolicy(RequireHandoverTimeline, p => p.RequireRole(
+            RoleNames.Owner,
+            RoleNames.Executor,
+            RoleNames.LegalVerifier,
+            RoleNames.Admin));
+        options.AddPolicy(RequireHandoverConversation, p => p.RequireRole(RoleNames.Executor, RoleNames.LegalVerifier));
     }
 }

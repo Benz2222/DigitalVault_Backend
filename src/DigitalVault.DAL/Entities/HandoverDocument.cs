@@ -34,6 +34,8 @@ public partial class HandoverDocument : IHasCreatedAt, IHasUpdatedAt
 
     public DateTime UpdatedAt { get; set; }
 
+    public virtual ICollection<Message> Messages { get; set; } = new List<Message>();
+
     public virtual HandoverRequest Request { get; set; } = null!;
 
     public virtual User UploadedByNavigation { get; set; } = null!;

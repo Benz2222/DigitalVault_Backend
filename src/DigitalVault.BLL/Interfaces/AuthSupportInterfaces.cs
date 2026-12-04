@@ -18,6 +18,13 @@ public interface IAuditService
     /// <param name="entityId">Id of the entity the action applies to, when relevant (a user id unless <paramref name="entityType"/> says otherwise).</param>
     /// <param name="entityType">Kind of entity (for example <c>Vault</c>, <c>Asset</c>); defaults to <c>User</c> when an entity id is given. Never put secrets here.</param>
     void Record(string action, int? userId, bool success, int? entityId = null, string? entityType = null);
+
+    /// <param name="action">Stable action name such as <c>Handover.Opened</c>.</param>
+    /// <param name="userId">Actor (may be null when the system/unknown).</param>
+    /// <param name="result">Outcome stored as Success, Failure, or Denied.</param>
+    /// <param name="entityType">Target entity type (e.g. Vault, HandoverRequest).</param>
+    /// <param name="entityId">Target entity id.</param>
+    void Record(string action, int? userId, string result, string? entityType, int? entityId);
 }
 
 public enum PasswordCheck

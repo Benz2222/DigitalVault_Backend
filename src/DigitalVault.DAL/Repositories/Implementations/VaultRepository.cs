@@ -41,6 +41,36 @@ internal sealed class VaultRepository : IVaultRepository
     public Task<Vault?> GetOwnedForUpdateAsync(int vaultId, int ownerId, CancellationToken ct = default)
         => _context.DigitalVaults.FirstOrDefaultAsync(v => v.VaultId == vaultId && v.OwnerId == ownerId, ct);
 
+    public Task<Vault?> GetOwnedWithOwnerAsync(int vaultId, int ownerId, CancellationToken ct = default)
+        => _context.DigitalVaults
+            .Include(v => v.Owner)
+            .FirstOrDefaultAsync(v => v.VaultId == vaultId && v.OwnerId == ownerId, ct);
+
+    public Task<Vault?> GetByIdWithOwnerAsync(int vaultId, CancellationToken ct = default)
+        => _context.DigitalVaults
+            .Include(v => v.Owner)
+            .FirstOrDefaultAsync(v => v.VaultId == vaultId, ct);
+
+    public Task<Vault?> GetOwnedByNameAsync(int ownerId, string vaultName, CancellationToken ct = default)
+        => _context.DigitalVaults.FirstOrDefaultAsync(v => v.OwnerId == ownerId && v.VaultName == vaultName, ct);
+
+    public Task<List<Vault>> GetActiveVaultsByOwnerAsync(int ownerId, CancellationToken ct = default)
+        => _context.DigitalVaults
+            .Include(v => v.Owner)
+            .Where(v => v.OwnerId == ownerId && v.Status == VaultStatus.Active)
+            .OrderBy(v => v.VaultId)
+            .ToListAsync(ct);
+
+    public Task<List<BeneficiaryAssignment>> GetActiveAllocationsForVaultAsync(int vaultId, CancellationToken ct = default)
+        => _context.BeneficiaryAssignments
+            .Include(ba => ba.Asset)
+            .Include(ba => ba.Beneficiary)
+            .Where(ba => ba.Asset.VaultId == vaultId
+                && ba.Asset.Status == AssetStatus.Active
+                && ba.Status == BeneficiaryAssignmentStatus.Active)
+            .OrderBy(ba => ba.AssignmentId)
+            .ToListAsync(ct);
+
     public Task<bool> HasOpenHandoverAsync(int vaultId, CancellationToken ct = default)
     {
         var open = StatusSets.OpenHandoverRequest;
@@ -55,6 +85,12 @@ internal sealed class VaultRepository : IVaultRepository
     }
 
     public void Add(Vault vault) => _context.DigitalVaults.Add(vault);
+
+    public void AddAsset(DigitalAsset asset) => _context.DigitalAssets.Add(asset);
+
+    public void AddEncryptionKey(EncryptionKey key) => _context.EncryptionKeys.Add(key);
+
+    public void AddBeneficiaryAssignment(BeneficiaryAssignment assignment) => _context.BeneficiaryAssignments.Add(assignment);
 
     public void Touch(Vault vault) => _context.TouchConcurrency(vault);
 

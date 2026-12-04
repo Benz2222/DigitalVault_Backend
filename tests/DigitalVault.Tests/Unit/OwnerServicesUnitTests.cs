@@ -43,6 +43,8 @@ public sealed class OwnerServicesUnitTests
         public List<(string Action, int? UserId, bool Success, int? EntityId, string? EntityType)> Entries { get; } = [];
         public void Record(string action, int? userId, bool success, int? entityId = null, string? entityType = null)
             => Entries.Add((action, userId, success, entityId, entityType));
+        public void Record(string action, int? userId, string result, string? entityType, int? entityId)
+            => Entries.Add((action, userId, string.Equals(result, AuditResults.Success, StringComparison.OrdinalIgnoreCase), entityId, entityType));
     }
 
     private sealed class FakeProofOfLifeRepository : IProofOfLifeRepository
@@ -52,6 +54,13 @@ public sealed class OwnerServicesUnitTests
             => Task.FromResult(Stored is not null && Stored.UserId == userId ? Stored : null);
         public Task<ProofOfLife?> GetForUpdateAsync(int userId, CancellationToken ct = default)
             => Task.FromResult(Stored is not null && Stored.UserId == userId ? Stored : null);
+        public Task<ProofOfLife?> GetByUserIdAsync(int userId, CancellationToken ct = default)
+            => Task.FromResult(Stored is not null && Stored.UserId == userId ? Stored : null);
+        public Task<ProofOfLife?> GetByUserIdReadOnlyAsync(int userId, CancellationToken ct = default)
+            => Task.FromResult(Stored is not null && Stored.UserId == userId ? Stored : null);
+        public Task<List<ProofOfLife>> GetDueForReminderAsync(DateTime reminderCutoffUtc, DateTime cooldownCutoffUtc, int batchSize, CancellationToken ct = default) => Task.FromResult<List<ProofOfLife>>([]);
+        public Task<List<ProofOfLife>> GetDueForWarningAsync(DateTime now, int batchSize, CancellationToken ct = default) => Task.FromResult<List<ProofOfLife>>([]);
+        public Task<List<ProofOfLife>> GetOverdueForTriggerAsync(DateTime now, int batchSize, CancellationToken ct = default) => Task.FromResult<List<ProofOfLife>>([]);
         public void Add(ProofOfLife row) => Stored = row;
     }
 
@@ -91,9 +100,17 @@ public sealed class OwnerServicesUnitTests
         public Task<PagedRows<VaultListItem>> GetPageAsync(int ownerId, IReadOnlyCollection<VaultStatus> statuses, int page, int pageSize, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<byte[]?> GetHandoverInstructionsAsync(int vaultId, int ownerId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<Vault?> GetOwnedForUpdateAsync(int vaultId, int ownerId, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<Vault?> GetOwnedWithOwnerAsync(int vaultId, int ownerId, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<Vault?> GetByIdWithOwnerAsync(int vaultId, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<Vault?> GetOwnedByNameAsync(int ownerId, string vaultName, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<List<Vault>> GetActiveVaultsByOwnerAsync(int ownerId, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<List<BeneficiaryAssignment>> GetActiveAllocationsForVaultAsync(int vaultId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<bool> HasOpenHandoverAsync(int vaultId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<bool> IsOpenExecutorAsync(int vaultId, int userId, CancellationToken ct = default) => throw new NotImplementedException();
         public void Add(Vault vault) => throw new NotImplementedException();
+        public void AddAsset(DigitalAsset asset) => throw new NotImplementedException();
+        public void AddEncryptionKey(EncryptionKey key) => throw new NotImplementedException();
+        public void AddBeneficiaryAssignment(BeneficiaryAssignment assignment) => throw new NotImplementedException();
         public void Touch(Vault vault) => throw new NotImplementedException();
     }
 

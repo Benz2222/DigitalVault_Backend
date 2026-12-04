@@ -10,4 +10,5 @@ public enum OtpPurpose
     TwoFactorSetup,
     TwoFactorDisable,
     SetPassword,
+    OwnerHaltStepUp,
 }
