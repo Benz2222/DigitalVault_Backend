@@ -150,6 +150,9 @@
 | *(thiếu)* `KYC_VERIFICATIONS` + `IKycProvider` (mock) | W | **BEN-2** xác thực danh tính (KYC) trước lần xem đầu, cộng OTP step-up (B16) |
 | `HandoverRequest` | R | Kiểm tra trạng thái đã Approved/Completed |
 | `AuditLog` | W | Mỗi lần xem/tải, xác nhận nhận |
+| `OtpChallenge` (`BeneficiaryStepUp`), `AuditLog` | R/W | **Step-up (đã implement 04/12/2026):** `request` phát OTP email; `verify` thành công ghi audit `Beneficiary.StepUpVerified` — dòng audit này là "phiên step-up" (hiệu lực `Otp:StepUpValidMinutes`, mặc định 15 phút, tính từ `Timestamp`), không thêm bảng/cột |
+
+**Đã implement 04/12/2026:** `designations` (đọc `BENEFICIARY_ASSIGNMENTS` Active → vault + owner, không asset), `inheritances` list/detail/documents/content (grant = `HANDOVER_CASES` In_Progress/Received của chính mình; detail set `FirstAccessedAt` lần đầu, audit `Beneficiary.AssetViewed` entity `Asset`, tải file audit `Beneficiary.DocumentDownloaded` entity `AssetDocument` — nên Owner thấy trong access-log vault). Notification: chỉ thêm phần đọc/đánh dấu đã đọc (không thêm cột `ReadAt`). Owner: `dashboard`/`readiness` chỉ đọc (vault, asset, allocation, executor assignment, handover request); `GET/DELETE /vaults/{v}/beneficiaries` suy ra từ `BENEFICIARY_ASSIGNMENTS` (DELETE = Revoked mọi allocation Active của người đó, audit `Allocation.Revoked` + `Beneficiary.Removed`).
 
 ### Luồng 10 — Thông báo (mọi sprint)
 | Entity | R/W | Dùng để |

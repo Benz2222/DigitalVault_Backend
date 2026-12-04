@@ -30,3 +30,11 @@ public interface IOwnerHandoverService
 
     Task<PagedResult<OwnerHandoverCaseDto>> ListCasesAsync(int page, int pageSize, CancellationToken ct = default);
 }
+
+public interface IOwnerOverviewService
+{
+    Task<OwnerDashboardDto> GetDashboardAsync(CancellationToken ct = default);
+
+    /// <summary>Reference checklist for the Owner's vault (404 when it is not theirs).</summary>
+    Task<VaultReadinessDto> GetReadinessAsync(int vaultId, CancellationToken ct = default);
+}

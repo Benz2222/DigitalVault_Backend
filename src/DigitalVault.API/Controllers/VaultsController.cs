@@ -3,6 +3,7 @@ using DigitalVault.API.Models;
 using DigitalVault.BLL.DTOs.Assets;
 using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.DTOs.Executor;
+using DigitalVault.BLL.DTOs.Owner;
 using DigitalVault.BLL.DTOs.Vaults;
 using DigitalVault.BLL.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -60,6 +61,12 @@ public sealed class VaultsController : ControllerBase
         Response.Headers.CacheControl = "no-store";
         return Ok(vault);
     }
+
+    /// <summary>Reference checklist (assets, 100% allocation, active beneficiaries, executor). Nothing is blocked by it.</summary>
+    [HttpGet("{vaultId:int}/readiness")]
+    public async Task<ActionResult<VaultReadinessDto>> Readiness(
+        int vaultId, [FromServices] IOwnerOverviewService overview, CancellationToken ct)
+        => Ok(await overview.GetReadinessAsync(vaultId, ct));
 
     /// <summary>The vault's current (Pending/Active) executor assignment or null, plus the history.</summary>
     [HttpGet("{vaultId:int}/executor")]

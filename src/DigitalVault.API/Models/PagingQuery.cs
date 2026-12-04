@@ -37,3 +37,9 @@ public sealed class EligibleExecutorsQuery : PagingQuery
 
     public string? Search { get; set; }
 }
+
+public sealed class NotificationListQuery : PagingQuery
+{
+    /// <summary>Optional filter: true = read, false = unread.</summary>
+    public bool? IsRead { get; set; }
+}

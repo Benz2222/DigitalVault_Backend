@@ -56,6 +56,8 @@ public static class DependencyInjection
         services.AddScoped<ILegalVerificationRepository, LegalVerificationRepository>();
         services.AddScoped<IProofOfLifeRepository, ProofOfLifeRepository>();
         services.AddScoped<INotificationRepository, NotificationRepository>();
+        services.AddScoped<IBeneficiaryAccessRepository, BeneficiaryAccessRepository>();
+        services.AddScoped<IOwnerOverviewRepository, OwnerOverviewRepository>();
         services.AddScoped<IFileStorage, DbFileStorage>();
         return services;
     }

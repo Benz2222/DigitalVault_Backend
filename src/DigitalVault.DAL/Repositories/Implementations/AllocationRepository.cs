@@ -24,6 +24,28 @@ internal sealed class AllocationRepository : IAllocationRepository
                 b.Allocation, b.ConcurrencyStamp))
             .ToListAsync(ct);
 
+    public async Task<IReadOnlyList<VaultBeneficiaryRow>> GetBeneficiariesInVaultAsync(int vaultId, int ownerId, CancellationToken ct = default)
+    {
+        var rows = await _context.BeneficiaryAssignments.AsNoTracking()
+            .Where(b => b.Status == BeneficiaryAssignmentStatus.Active
+                && b.Asset.Status == AssetStatus.Active && b.Asset.VaultId == vaultId && b.Asset.Vault.OwnerId == ownerId)
+            .Select(b => new { b.BeneficiaryId, b.Beneficiary.FullName, b.Beneficiary.Email, b.Allocation })
+            .ToListAsync(ct);
+        return rows
+            .GroupBy(r => r.BeneficiaryId)
+            .Select(g => new VaultBeneficiaryRow(g.Key, g.First().FullName, g.First().Email, g.Count(), g.Sum(x => x.Allocation)))
+            .OrderBy(r => r.FullName, StringComparer.Ordinal).ThenBy(r => r.BeneficiaryId)
+            .ToList();
+    }
+
+    public Task<List<BeneficiaryAssignment>> GetActiveForBeneficiaryForUpdateAsync(int vaultId, int beneficiaryId, int ownerId, CancellationToken ct = default)
+        => _context.BeneficiaryAssignments
+            .Include(b => b.Asset)
+            .Where(b => b.BeneficiaryId == beneficiaryId && b.Status == BeneficiaryAssignmentStatus.Active
+                && b.Asset.Status == AssetStatus.Active && b.Asset.VaultId == vaultId && b.Asset.Vault.OwnerId == ownerId)
+            .OrderBy(b => b.AssignmentId)
+            .ToListAsync(ct);
+
     public Task<BeneficiaryAssignment?> GetOwnedForUpdateAsync(int vaultId, int allocationId, int ownerId, CancellationToken ct = default)
         => _context.BeneficiaryAssignments
             .Include(b => b.Asset)

@@ -59,6 +59,12 @@ public interface IAllocationService
 
     /// <summary>Adds one person to every Active asset of the vault, all or nothing.</summary>
     Task<IReadOnlyList<VaultAllocationCreatedDto>> CreateForVaultAsync(int vaultId, AllocationRequest request, CancellationToken ct = default);
+
+    /// <summary>People with Active allocations in the vault (404 when it is not the Owner's).</summary>
+    Task<IReadOnlyList<VaultBeneficiaryDto>> ListBeneficiariesAsync(int vaultId, CancellationToken ct = default);
+
+    /// <summary>Revokes every Active allocation of that person (user id) in the vault; 404 when there is none. Same edit rules as revoking one allocation.</summary>
+    Task RemoveBeneficiaryAsync(int vaultId, int beneficiaryId, CancellationToken ct = default);
 }
 
 /// <summary>Documents (PDF, PNG, JPEG, TXT) attached to an asset of the signed-in Owner. They are stored encrypted.</summary>

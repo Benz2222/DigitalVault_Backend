@@ -87,6 +87,9 @@ public sealed class RateLimitSettings
 
     /// <summary>Document uploads (each up to 10 MB), counted per signed-in user.</summary>
     public RateLimitPolicySettings Upload { get; set; } = new() { PermitLimit = 10, WindowSeconds = 60 };
+
+    /// <summary>Beneficiary reads of decrypted inheritance data (secret, document download), counted per signed-in user.</summary>
+    public RateLimitPolicySettings Inheritance { get; set; } = new() { PermitLimit = 30, WindowSeconds = 60 };
 }
 
 public sealed class RateLimitSettingsValidator : IValidateOptions<RateLimitSettings>
@@ -98,6 +101,7 @@ public sealed class RateLimitSettingsValidator : IValidateOptions<RateLimitSetti
         Check("Otp", options.Otp);
         Check("Sensitive", options.Sensitive);
         Check("Upload", options.Upload);
+        Check("Inheritance", options.Inheritance);
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
 
         void Check(string policy, RateLimitPolicySettings s)
