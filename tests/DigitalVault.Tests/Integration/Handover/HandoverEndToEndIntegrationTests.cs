@@ -14,7 +14,7 @@ namespace DigitalVault.Tests.Integration.Handover;
 /// Full HTTP end-to-end happy path for the handover lifecycle against PostgreSQL:
 /// Active vault -> Owner queries eligible executors & nominates Executor -> Executor accepts -> Open case (ExecutorReport)
 /// -> Upload death certificate (STORED_FILES + magic bytes + supersede) -> Submit -> Legal verify-signature (mock)
-/// + EXE-5 conversation -> Approve (real ECDSA P-256 + auto-release HANDOVER_CASES In_Progress) -> Beneficiary receipt (BEN-4)
+/// + EXE-5 conversation -> Approve (real ECDSA P-256, stops at Approved) -> Executor release (HANDOVER_CASES In_Progress) -> Beneficiary receipt (BEN-4)
 /// -> Auto Completed & Vault Closed -> Timeline & Audit logs.
 /// </summary>
 public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBase
@@ -215,7 +215,22 @@ public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBa
         Assert.Equal(MockSignatureService.ProviderName, verifySig.GetProperty("provider").GetString());
         Assert.Equal(MockSignatureService.DefaultAlgorithm, verifySig.GetProperty("algorithm").GetString());
 
-        // 9. LegalVerifier approves (LEG-3 real ECDSA P-256 signing + auto-release HANDOVER_CASES In_Progress)
+        // Persisted lastSignatureVerification is returned in both case detail and documents list
+        var legalDetailAfterVerify = await JsonAsync(await GetAsync($"/api/v1/legal/cases/{caseId}", verifierToken));
+        var certInDetail = legalDetailAfterVerify.GetProperty("documents").EnumerateArray()
+            .Single(d => d.GetProperty("documentId").GetInt32() == cert2Id);
+        var lastSigInDetail = certInDetail.GetProperty("lastSignatureVerification");
+        Assert.True(lastSigInDetail.GetProperty("valid").GetBoolean());
+        Assert.Equal(MockSignatureService.ProviderName, lastSigInDetail.GetProperty("provider").GetString());
+
+        var legalDocsAfterVerify = await JsonAsync(await GetAsync($"/api/v1/legal/cases/{caseId}/documents", verifierToken));
+        var certInList = legalDocsAfterVerify.EnumerateArray()
+            .Single(d => d.GetProperty("documentId").GetInt32() == cert2Id);
+        var lastSigInList = certInList.GetProperty("lastSignatureVerification");
+        Assert.True(lastSigInList.GetProperty("valid").GetBoolean());
+        Assert.Equal(MockSignatureService.DefaultAlgorithm, lastSigInList.GetProperty("algorithm").GetString());
+
+        // 9. LegalVerifier approves (LEG-3 real ECDSA P-256 signing; stops at Approved until Executor releases)
         var approveResp = await PostJsonAsync(
             $"/api/v1/legal/cases/{caseId}/approve",
             new { comment = "Death certificate verified and approved.", version = caseVersion },
@@ -223,9 +238,9 @@ public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBa
         Assert.Equal(HttpStatusCode.OK, approveResp.StatusCode);
         var approved = await JsonAsync(approveResp);
         Assert.Equal("Approved", approved.GetProperty("verificationStatus").GetString());
-        Assert.Equal("In_Progress", approved.GetProperty("caseStatus").GetString());
-        Assert.Equal("Released", approved.GetProperty("vaultStatus").GetString());
-        Assert.Equal(2, approved.GetProperty("grantsCreated").GetInt32());
+        Assert.Equal("Approved", approved.GetProperty("caseStatus").GetString());
+        Assert.Equal("UnderHandover", approved.GetProperty("vaultStatus").GetString());
+        Assert.Equal(0, approved.GetProperty("grantsCreated").GetInt32());
 
         var sigJson = approved.GetProperty("signature");
         Assert.Equal("EcdsaP256Sha256", sigJson.GetProperty("algorithm").GetString());
@@ -244,15 +259,32 @@ public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBa
             Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(payloadBytes)), signedHash);
             Assert.True(ecdsa.VerifyData(payloadBytes, Convert.FromBase64String(signatureData), HashAlgorithmName.SHA256));
 
-            var grants = await db.HandoverCases.Where(c => c.RequestId == caseId).ToListAsync();
-            Assert.Equal(2, grants.Count);
-            Assert.All(grants, g => Assert.Equal(HandoverCaseStatus.In_Progress, g.Status));
+            Assert.Empty(await db.HandoverCases.Where(c => c.RequestId == caseId).ToListAsync());
         });
 
         // LegalVerifier history shows the approved record (LEG-4)
         var legalHistoryResp = await GetAsync("/api/v1/legal/history?decision=Approved", verifierToken);
         Assert.Equal(HttpStatusCode.OK, legalHistoryResp.StatusCode);
         Assert.Equal(1, (await JsonAsync(legalHistoryResp)).GetProperty("totalCount").GetInt32());
+
+        // 9b. Executor releases access grants to beneficiaries (Approved -> In_Progress, Vault -> Released)
+        var releaseResp = await PostJsonAsync(
+            $"/api/v1/executor/cases/{caseId}/release",
+            new { note = "Releasing vault access grants to beneficiaries." },
+            executorToken);
+        Assert.Equal(HttpStatusCode.OK, releaseResp.StatusCode);
+        var released = await JsonAsync(releaseResp);
+        Assert.Equal("In_Progress", released.GetProperty("status").GetString());
+
+        await WithDbAsync(async db =>
+        {
+            var dbVault = await db.DigitalVaults.SingleAsync(v => v.VaultId == vault.VaultId);
+            Assert.Equal(VaultStatus.Released, dbVault.Status);
+
+            var grants = await db.HandoverCases.Where(c => c.RequestId == caseId).ToListAsync();
+            Assert.Equal(2, grants.Count);
+            Assert.All(grants, g => Assert.Equal(HandoverCaseStatus.In_Progress, g.Status));
+        });
 
         // 10. Beneficiary receipt (BEN-4): Ben1 confirms -> still In_Progress; Ben2 confirms -> auto Completed + Vault.Closed
         var grantMap = await WithDbAsync(db =>

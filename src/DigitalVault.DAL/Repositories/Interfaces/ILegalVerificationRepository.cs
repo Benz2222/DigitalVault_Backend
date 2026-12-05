@@ -12,7 +12,9 @@ public sealed record VerifierCandidateSnapshot(
     bool HasLegalVerifierRole,
     bool IsVaultParticipant,
     int PendingVerificationCount,
-    bool HasActiveSigningKey);
+    bool HasActiveSigningKey,
+    bool IsAcceptingCases = true,
+    int? ProfileMaxActiveCases = null);
 
 public interface ILegalVerificationRepository
 {

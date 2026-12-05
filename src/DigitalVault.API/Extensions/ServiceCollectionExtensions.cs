@@ -6,8 +6,10 @@ using DigitalVault.API.Authorization;
 using DigitalVault.API.Configuration;
 using DigitalVault.API.ExceptionHandling;
 using DigitalVault.API.Filters;
+using DigitalVault.API.Hubs;
 using DigitalVault.BLL.Common;
 using DigitalVault.BLL.Configuration;
+using DigitalVault.BLL.Interfaces;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Cors.Infrastructure;
@@ -95,8 +97,16 @@ public static class ServiceCollectionExtensions
         services.AddOptions<CorsOptions>().Configure<IOptions<CorsSettings>>((cors, settings) =>
             cors.AddDefaultPolicy(policy => policy
                 .WithOrigins(settings.Value.AllowedOrigins)
-                .WithHeaders("Authorization", "Content-Type")
-                .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE")));
+                .WithHeaders("Authorization", "Content-Type", "X-Requested-With", "X-SignalR-User-Agent")
+                .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE")
+                .AllowCredentials()));
+        return services;
+    }
+
+    public static IServiceCollection AddHandoverRealtime(this IServiceCollection services)
+    {
+        services.AddSignalR();
+        services.AddSingleton<IHandoverRealtimeNotifier, SignalRHandoverNotifier>();
         return services;
     }
 
@@ -148,6 +158,7 @@ public static class ServiceCollectionExtensions
     {
         services.AddHostedService<ProofOfLifeJob>();
         services.AddHostedService<HandoverTimeoutJob>();
+        services.AddHostedService<SecurityAlertScanJob>();
         return services;
     }
 

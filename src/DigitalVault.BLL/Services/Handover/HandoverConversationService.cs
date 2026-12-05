@@ -34,6 +34,7 @@ public sealed class HandoverConversationService : IHandoverConversationService
     private readonly IEmailDispatcher _emailDispatcher;
     private readonly ICurrentUser _currentUser;
     private readonly IClock _clock;
+    private readonly IHandoverRealtimeNotifier _realtime;
 
     public HandoverConversationService(
         IHandoverRequestRepository handoverRequests,
@@ -47,7 +48,8 @@ public sealed class HandoverConversationService : IHandoverConversationService
         ITransactionManager tx,
         IEmailDispatcher emailDispatcher,
         ICurrentUser currentUser,
-        IClock clock)
+        IClock clock,
+        IHandoverRealtimeNotifier? realtime = null)
     {
         _handoverRequests = handoverRequests;
         _conversations = conversations;
@@ -61,6 +63,13 @@ public sealed class HandoverConversationService : IHandoverConversationService
         _emailDispatcher = emailDispatcher;
         _currentUser = currentUser;
         _clock = clock;
+        _realtime = realtime ?? NullHandoverRealtimeNotifier.Instance;
+    }
+
+    public async Task EnsureCanJoinConversationAsync(int caseId, CancellationToken ct = default)
+    {
+        var actorId = RequireUserId();
+        await _caseAccess.GetForConversationAsync(caseId, actorId, ConversationViewedAuditAction, ct);
     }
 
     public async Task<PagedResult<ConversationMessageDto>> GetMessagesAsync(
@@ -237,6 +246,7 @@ public sealed class HandoverConversationService : IHandoverConversationService
             _emailDispatcher.Enqueue(email);
         }
 
+        await _realtime.NotifyMessageReceivedAsync(caseId, outcome.Dto, ct);
         return outcome.Dto;
     }
 
@@ -245,7 +255,7 @@ public sealed class HandoverConversationService : IHandoverConversationService
         var actorId = RequireUserId();
         await _caseAccess.GetForConversationAsync(caseId, actorId, ConversationReadAuditAction, ct);
 
-        return await _tx.ExecuteAsync(async token =>
+        var result = await _tx.ExecuteAsync(async token =>
         {
             var now = _clock.UtcNow;
             var conversation = await _conversations.GetByRequestIdAsync(caseId, token);
@@ -263,6 +273,13 @@ public sealed class HandoverConversationService : IHandoverConversationService
 
             return new MarkConversationReadResultDto(unread.Count, now);
         }, IsolationLevel.ReadCommitted, ct);
+
+        if (result.MarkedCount > 0)
+        {
+            await _realtime.NotifyMessagesReadAsync(caseId, actorId, result.MarkedCount, result.ReadAt, ct);
+        }
+
+        return result;
     }
 
     private List<EmailMessage> NotifyCounterpart(HandoverRequest handover, int actorId, bool hasAttachment)

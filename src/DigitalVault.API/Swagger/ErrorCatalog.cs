@@ -85,6 +85,20 @@ public static class ErrorCatalog
             "422 DOCUMENT_LIMIT_REACHED STORAGE_QUOTA_EXCEEDED"),
         ["Documents.Download"] = new(200, new Dictionary<int, string[]>(), IsFile: true),
         ["Documents.Delete"] = Doc(204, $"409 {Editable}"),
+
+        // ---- handover & legal
+        ["Executor.ReleaseCase"] = Errors("409 HANDOVER_INVALID_STATE COOLING_OFF_ACTIVE", "422 CANNOT_RELEASE"),
+        ["HandoverCases.SendMessage"] = Doc(201, "409 CONVERSATION_READ_ONLY", "413 PAYLOAD_TOO_LARGE", "415 UNSUPPORTED_FILE_TYPE"),
+
+        // ---- admin
+        ["Admin.CreateUser"] = Doc(201, "409 EMAIL_ALREADY_EXISTS DUPLICATE_DATA"),
+        ["Admin.UpdateRoles"] = Errors("422 CANNOT_REMOVE_OWN_ADMIN_ROLE"),
+        ["Admin.LockUser"] = Errors("422 CANNOT_LOCK_SELF"),
+        ["Admin.UpdateProfessionalProfile"] = Errors("422 INVALID_PROFESSIONAL_ROLE"),
+        ["Admin.ReassignExecutor"] = Errors("409 HANDOVER_INVALID_STATE", "422 EXECUTOR_NOT_ELIGIBLE NO_ELIGIBLE_EXECUTOR"),
+        ["Admin.ReassignVerifier"] = Errors("409 HANDOVER_INVALID_STATE", "422 NO_ELIGIBLE_LEGAL_VERIFIER"),
+        ["Admin.CancelCase"] = Errors("409 HANDOVER_INVALID_STATE"),
+        ["Admin.ResolveSecurityAlert"] = Errors("409 ALERT_ALREADY_RESOLVED"),
     };
 }
 

@@ -687,6 +687,25 @@ namespace DigitalVault.DAL.Migrations
                     b.Property<bool>("IsEncrypted")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("LastVerifiedAlgorithm")
+                        .HasMaxLength(50)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime?>("LastVerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastVerifiedProvider")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("LastVerifiedSigner")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<bool?>("LastVerifiedValid")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("RequestId")
                         .HasColumnType("integer");
 
@@ -897,6 +916,45 @@ namespace DigitalVault.DAL.Migrations
 
                             t.HasCheckConstraint("CK_HANDOVER_STATUS_HISTORY_ToStatus", "\"ToStatus\" IN ('Pending_Executor', 'Draft', 'Pending_Legal', 'Additional_Info', 'Approved', 'In_Progress', 'Completed', 'Rejected', 'Declined', 'Cancelled')");
                         });
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.IntegrationSetting", b =>
+                {
+                    b.Property<string>("Code")
+                        .HasMaxLength(40)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("LastCheckStatus")
+                        .HasMaxLength(30)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTime?>("LastCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Code");
+
+                    b.ToTable("INTEGRATION_SETTINGS", (string)null);
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.LegalVerification", b =>
@@ -1236,6 +1294,55 @@ namespace DigitalVault.DAL.Migrations
                     b.ToTable("PAYMENT_TRANSACTIONS", (string)null);
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.ProfessionalProfile", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsAcceptingCases")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("LicenseNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("MaxActiveCases")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Organization")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("ProfessionType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("VerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("VerifiedBy")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex(new[] { "VerifiedBy" }, "IX_PROFESSIONAL_PROFILES_VerifiedBy");
+
+                    b.ToTable("PROFESSIONAL_PROFILES", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PROFESSIONAL_PROFILES_MaxActiveCases", "\"MaxActiveCases\" >= 1");
+
+                            t.HasCheckConstraint("CK_PROFESSIONAL_PROFILES_ProfessionType", "\"ProfessionType\" IN ('Executor', 'LegalVerifier')");
+                        });
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.ProofOfLife", b =>
                 {
                     b.Property<int>("CheckId")
@@ -1418,6 +1525,74 @@ namespace DigitalVault.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.SecurityAlert", b =>
+                {
+                    b.Property<long>("AlertId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("AlertId"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Details")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("ResolutionNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("ResolvedBy")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RuleCode")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("Severity")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int?>("UserId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("VaultId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("AlertId");
+
+                    b.HasIndex(new[] { "ResolvedBy" }, "IX_SECURITY_ALERTS_ResolvedBy");
+
+                    b.HasIndex(new[] { "Status", "Severity" }, "IX_SECURITY_ALERTS_Status_Severity");
+
+                    b.HasIndex(new[] { "UserId" }, "IX_SECURITY_ALERTS_UserId");
+
+                    b.HasIndex(new[] { "VaultId" }, "IX_SECURITY_ALERTS_VaultId");
+
+                    b.ToTable("SECURITY_ALERTS", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_SECURITY_ALERTS_Severity", "\"Severity\" IN ('Low', 'Medium', 'High', 'Critical')");
+
+                            t.HasCheckConstraint("CK_SECURITY_ALERTS_Status", "\"Status\" IN ('Open', 'Resolved')");
+                        });
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.SigningKey", b =>
                 {
                     b.Property<int>("SigningKeyId")
@@ -1550,6 +1725,34 @@ namespace DigitalVault.DAL.Migrations
                     b.HasKey("PlanId");
 
                     b.ToTable("SUBSCRIPTION_PLANS", (string)null);
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.SystemSetting", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(100)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("UpdatedBy")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.HasKey("Key");
+
+                    b.HasIndex(new[] { "UpdatedBy" }, "IX_SYSTEM_SETTINGS_UpdatedBy");
+
+                    b.ToTable("SYSTEM_SETTINGS", (string)null);
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.TwoFactorAuth", b =>
@@ -2201,6 +2404,26 @@ namespace DigitalVault.DAL.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.ProfessionalProfile", b =>
+                {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "User")
+                        .WithOne("ProfessionalProfile")
+                        .HasForeignKey("DigitalVault.DAL.Entities.ProfessionalProfile", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProfProfiles_Users");
+
+                    b.HasOne("DigitalVault.DAL.Entities.User", "VerifiedByNavigation")
+                        .WithMany()
+                        .HasForeignKey("VerifiedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ProfProfiles_Verifier");
+
+                    b.Navigation("User");
+
+                    b.Navigation("VerifiedByNavigation");
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.ProofOfLife", b =>
                 {
                     b.HasOne("DigitalVault.DAL.Entities.User", "User")
@@ -2231,6 +2454,33 @@ namespace DigitalVault.DAL.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.SecurityAlert", b =>
+                {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "ResolvedByNavigation")
+                        .WithMany()
+                        .HasForeignKey("ResolvedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_SecAlerts_Resolvers");
+
+                    b.HasOne("DigitalVault.DAL.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_SecAlerts_Users");
+
+                    b.HasOne("DigitalVault.DAL.Entities.Vault", "Vault")
+                        .WithMany()
+                        .HasForeignKey("VaultId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_SecAlerts_Vaults");
+
+                    b.Navigation("ResolvedByNavigation");
+
+                    b.Navigation("User");
+
+                    b.Navigation("Vault");
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.SigningKey", b =>
                 {
                     b.HasOne("DigitalVault.DAL.Entities.User", "User")
@@ -2241,6 +2491,17 @@ namespace DigitalVault.DAL.Migrations
                         .HasConstraintName("FK_SigningKeys_Users");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.SystemSetting", b =>
+                {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "UpdatedByNavigation")
+                        .WithMany()
+                        .HasForeignKey("UpdatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_SysSettings_Users");
+
+                    b.Navigation("UpdatedByNavigation");
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.TwoFactorAuth", b =>
@@ -2403,6 +2664,8 @@ namespace DigitalVault.DAL.Migrations
                     b.Navigation("Notifications");
 
                     b.Navigation("PaymentTransactions");
+
+                    b.Navigation("ProfessionalProfile");
 
                     b.Navigation("ProofOfLife");
 
