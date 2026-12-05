@@ -162,8 +162,9 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         await AssertProblemAsync(await PostJsonAsync($"/api/v1/legal/cases/{caseId}/approve", new { comment = "idor" }, unassignedVerifierToken), 404, "NOT_FOUND");
         await AssertProblemAsync(await PostJsonAsync($"/api/v1/handover-cases/{caseId}/conversation/messages", new { content = "idor" }, unassignedVerifierToken), 404, "NOT_FOUND");
 
-        // Approve cleanly with assigned verifier, then test Ben2 IDOR on Ben1's grant
+        // Approve cleanly with assigned verifier, Executor releases grants, then test Ben2 IDOR on Ben1's grant
         Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync($"/api/v1/legal/cases/{caseId}/approve", new { comment = "ok" }, assignedVerifierToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync($"/api/v1/executor/cases/{caseId}/release", new { note = "release" }, exec1Token)).StatusCode);
         var grantId = await WithDbAsync(db => db.HandoverCases.Where(c => c.RequestId == caseId).Select(c => c.HandoverId).SingleAsync());
         await AssertProblemAsync(await PostJsonAsync($"/api/v1/beneficiary/inheritances/{grantId}/receipt", new { note = "steal" }, ben2Token), 404, "NOT_FOUND");
 
