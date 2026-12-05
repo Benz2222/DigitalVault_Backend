@@ -238,7 +238,7 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
             Assert.Null(round2.CandidatePoolSize);
         });
 
-        // Round 1 verifier approves Round 2
+        // Round 1 verifier approves Round 2 (stops at Approved until Executor releases)
         var approveResp = await PostJsonAsync(
             $"/api/v1/legal/cases/{caseId}/approve",
             new { comment = "Round 2 approved." },
@@ -246,7 +246,7 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         Assert.Equal(HttpStatusCode.OK, approveResp.StatusCode);
         var approved = await JsonAsync(approveResp);
         Assert.Equal(2, approved.GetProperty("round").GetInt32());
-        Assert.Equal("In_Progress", approved.GetProperty("caseStatus").GetString());
+        Assert.Equal("Approved", approved.GetProperty("caseStatus").GetString());
     }
 
     [Fact]
@@ -329,7 +329,7 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
             Assert.True(await db.AuditLogs.AnyAsync(a => a.Action == AuditActions.HandoverHalted && a.EntityId == caseId));
         });
 
-        // Open a second case, approve it (In_Progress) -> Owner halt must fail with 409 HANDOVER_INVALID_STATE
+        // Open a second case, approve it (Approved) -> Owner halt must fail with 409 HANDOVER_INVALID_STATE
         var open2 = await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/handover-cases", null, executorToken);
         var case2Id = (await JsonAsync(open2)).GetProperty("caseId").GetInt32();
         Assert.Equal(HttpStatusCode.Created, (await PostMultipartFileAsync($"/api/v1/executor/cases/{case2Id}/death-certificate", CreateSamplePdfBytes(), "c2.pdf", "application/pdf", executorToken)).StatusCode);

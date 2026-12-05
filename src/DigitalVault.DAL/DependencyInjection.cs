@@ -58,6 +58,9 @@ public static class DependencyInjection
         services.AddScoped<INotificationRepository, NotificationRepository>();
         services.AddScoped<IBeneficiaryAccessRepository, BeneficiaryAccessRepository>();
         services.AddScoped<IOwnerOverviewRepository, OwnerOverviewRepository>();
+        services.AddScoped<IAdminUserRepository, AdminUserRepository>();
+        services.AddScoped<IAdminHandoverRepository, AdminHandoverRepository>();
+        services.AddScoped<IAdminGovernanceRepository, AdminGovernanceRepository>();
         services.AddScoped<IFileStorage, DbFileStorage>();
         return services;
     }

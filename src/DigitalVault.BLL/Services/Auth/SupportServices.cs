@@ -107,6 +107,18 @@ public static class AuditActions
     public const string BeneficiaryReceiptConfirmed = "Beneficiary.ReceiptConfirmed";
     public const string BeneficiaryStepUpVerified = "Beneficiary.StepUpVerified";
     public const string BeneficiaryRemoved = "Beneficiary.Removed";
+
+    // Admin governance & intervention
+    public const string AdminUserCreated = "Admin.UserCreated";
+    public const string AdminRolesChanged = "Admin.RolesChanged";
+    public const string AdminUserLocked = "Admin.UserLocked";
+    public const string AdminUserUnlocked = "Admin.UserUnlocked";
+    public const string AdminProfessionalProfileUpdated = "Admin.ProfessionalProfileUpdated";
+    public const string AdminSettingChanged = "Admin.SettingChanged";
+    public const string AdminCaseReassigned = "Admin.CaseReassigned";
+    public const string AdminCaseCancelled = "Admin.CaseCancelled";
+    public const string AdminSecurityAlertResolved = "Admin.SecurityAlertResolved";
+    public const string AdminIntegrationChecked = "Admin.IntegrationChecked";
 }
 
 public sealed class AuditService : IAuditService

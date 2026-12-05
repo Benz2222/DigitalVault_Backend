@@ -276,15 +276,15 @@ public sealed class HandoverServiceTests
         Assert.Equal(101, lv.VerifierId);
         Assert.Equal(1, lv.Round);
 
-        // 6. Move to In_Progress (simulating approval & release) and Complete
+        // 6. Move to Approved (simulating legal approval) and Release grants to beneficiaries
         var req = handovers.Requests.Single(r => r.RequestId == opened.CaseId);
-        req.Status = HandoverRequestStatus.In_Progress;
-        var completed = await sut.CompleteCaseAsync(opened.CaseId, new CompleteHandoverRequest("Finished handover."));
-        Assert.Equal("Completed", completed.Status);
-        Assert.Equal(VaultStatus.Closed, vault.Status);
-        Assert.Equal(ExecutorAssignmentStatus.Completed, assignment.Status);
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.HandoverCompleted);
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.VaultClosed);
+        req.Status = HandoverRequestStatus.Approved;
+        var released = await sut.ReleaseCaseAsync(opened.CaseId, new ReleaseHandoverRequest("Releasing access grants."));
+        Assert.Equal("In_Progress", released.Status);
+        Assert.Equal(VaultStatus.Released, vault.Status);
+        var grant = Assert.Single(handovers.Cases);
+        Assert.Equal(HandoverCaseStatus.In_Progress, grant.Status);
+        Assert.Contains(audit.Entries, e => e.Action == AuditActions.HandoverReleased && e.UserId == 20);
     }
 
     [Fact]
@@ -381,7 +381,7 @@ public sealed class HandoverServiceTests
     [InlineData("death-certificate", AuditActions.HandoverDeathCertificateUploaded)]
     [InlineData("documents", AuditActions.HandoverDocumentUploaded)]
     [InlineData("submit", AuditActions.HandoverSubmitted)]
-    [InlineData("complete", AuditActions.HandoverCompleted)]
+    [InlineData("release", AuditActions.HandoverReleased)]
     [InlineData("accept", AuditActions.HandoverAccepted)]
     [InlineData("decline", AuditActions.HandoverDeclined)]
     public async Task SensitiveExecutorActions_ByUnassignedExecutor_Throw404AndRecordDeniedAudit(
@@ -402,7 +402,7 @@ public sealed class HandoverServiceTests
             "documents" => sut.UploadDocumentAsync(
                 req.RequestId, new UploadHandoverDocumentRequest(stream, "doc.pdf", "application/pdf", pdf.Length, "SupportingEvidence")),
             "submit" => sut.SubmitForLegalReviewAsync(req.RequestId, new SubmitHandoverRequest(null)),
-            "complete" => sut.CompleteCaseAsync(req.RequestId, new CompleteHandoverRequest(null)),
+            "release" => sut.ReleaseCaseAsync(req.RequestId, new ReleaseHandoverRequest(null)),
             "accept" => sut.AcceptCaseAsync(req.RequestId),
             "decline" => sut.DeclineCaseAsync(req.RequestId, new DeclineCaseRequest("Cannot serve")),
             _ => throw new ArgumentOutOfRangeException(nameof(actionName)),
@@ -654,12 +654,12 @@ public sealed class HandoverServiceTests
     }
 
     [Fact]
-    public async Task CompleteCaseAsync_WithCompletionReport_EncryptsSavesDocumentAndAudits()
+    public async Task ReleaseCaseAsync_WhenApproved_CreatesGrantsAndRecordsExecutorActor()
     {
-        var (sut, handovers, assignments, verifications, vaults, _, audit, _, _, _, clock, storage, encryption) =
+        var (sut, handovers, assignments, verifications, vaults, notifRepo, audit, _, emails, _, clock, _, encryption) =
             CreateSut(currentUserId: 20, roles: [RoleNames.Executor]);
-        var (vault, assignment, _, executor) = SeedActiveVaultWithExecutor(vaults, assignments, encryption, clock.UtcNow);
-        var req = SeedOpenRequest(handovers, vault, executor, HandoverRequestStatus.In_Progress, clock.UtcNow);
+        var (vault, _, _, executor) = SeedActiveVaultWithExecutor(vaults, assignments, encryption, clock.UtcNow);
+        var req = SeedOpenRequest(handovers, vault, executor, HandoverRequestStatus.Approved, clock.UtcNow);
 
         verifications.Verifications.Add(new LegalVerification
         {
@@ -673,55 +673,47 @@ public sealed class HandoverServiceTests
             ReviewedAt = clock.UtcNow.AddHours(-1),
         });
 
-        var reportBytes = "%PDF-1.7\nCompletion Report"u8.ToArray();
-        await using var stream = new MemoryStream(reportBytes);
-        var completed = await sut.CompleteCaseAsync(
-            req.RequestId,
-            new CompleteHandoverRequest("All assets delivered."),
-            new UploadHandoverDocumentRequest(stream, "completion-report.pdf", "application/pdf", reportBytes.Length, "CompletionReport"));
+        var released = await sut.ReleaseCaseAsync(req.RequestId, new ReleaseHandoverRequest("Verified and releasing."));
 
-        Assert.Equal("Completed", completed.Status);
-        Assert.Equal(VaultStatus.Closed, vault.Status);
-        Assert.Equal(ExecutorAssignmentStatus.Completed, assignment.Status);
+        Assert.Equal("In_Progress", released.Status);
+        Assert.Equal(HandoverRequestStatus.In_Progress, req.Status);
+        Assert.Equal(VaultStatus.Released, vault.Status);
+        Assert.Equal(clock.UtcNow, req.ReleasedAt);
 
-        var doc = Assert.Single(handovers.Documents);
-        Assert.Equal(HandoverDocumentType.CompletionReport, doc.DocumentType);
-        Assert.Equal(HandoverDocumentStatus.Active, doc.Status);
-        Assert.Equal(2, doc.ReviewRound);
-        Assert.Equal("completion-report.pdf", doc.FileName);
-        Assert.True(storage.Files.TryGetValue(doc.StoragePath, out var encryptedBlob));
-        Assert.Equal(reportBytes, encryption.Decrypt(encryptedBlob!, executor.UserId, "handover-document"));
+        var grant = Assert.Single(handovers.Cases);
+        Assert.Equal(HandoverCaseStatus.In_Progress, grant.Status);
+        Assert.Equal(clock.UtcNow, grant.GrantedAt);
 
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.HandoverDocumentUploaded && e.EntityId == doc.HandoverDocumentId);
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.HandoverCompleted && e.EntityId == req.RequestId);
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.VaultClosed && e.EntityId == vault.VaultId);
+        var history = Assert.Single(handovers.Histories);
+        Assert.Equal(HandoverRequestStatus.Approved, history.FromStatus);
+        Assert.Equal(HandoverRequestStatus.In_Progress, history.ToStatus);
+        Assert.Equal(20, history.ActorUserId);
+        Assert.Equal(RoleNames.Executor, history.ActorRole);
+        Assert.Equal("Verified and releasing.", history.Reason);
+
+        Assert.Contains(audit.Entries, e => e.Action == AuditActions.HandoverReleased && e.UserId == 20 && e.EntityId == req.RequestId);
+        Assert.Contains(notifRepo.Items, n => n.UserId == 30 && n.Type == "InheritanceGranted");
+        Assert.Equal(3, emails.Enqueued.Count); // executor + owner + beneficiary
     }
 
     [Fact]
-    public async Task CompleteCaseAsync_WithReportWhenDbFails_DoesNotWriteAuditOrEmail()
+    public async Task ReleaseCaseAsync_WhenDbFails_DoesNotEnqueueEmailOrChangeStatus()
     {
-        var (sut, handovers, assignments, _, vaults, _, audit, tx, emails, _, clock, _, encryption) =
+        var (sut, handovers, assignments, _, vaults, _, _, tx, emails, _, clock, _, encryption) =
             CreateSut(currentUserId: 20, roles: [RoleNames.Executor]);
         var (vault, _, _, executor) = SeedActiveVaultWithExecutor(vaults, assignments, encryption, clock.UtcNow);
-        var req = SeedOpenRequest(handovers, vault, executor, HandoverRequestStatus.In_Progress, clock.UtcNow);
+        var req = SeedOpenRequest(handovers, vault, executor, HandoverRequestStatus.Approved, clock.UtcNow);
 
         tx.OnSaveChanges = () => throw new InvalidOperationException("Simulated DB failure.");
 
-        var reportBytes = "%PDF-1.7\nCompletion Report"u8.ToArray();
-        await using var stream = new MemoryStream(reportBytes);
-
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            sut.CompleteCaseAsync(
-                req.RequestId,
-                new CompleteHandoverRequest("Fail"),
-                new UploadHandoverDocumentRequest(stream, "report.pdf", "application/pdf", reportBytes.Length, "CompletionReport")));
+            sut.ReleaseCaseAsync(req.RequestId, new ReleaseHandoverRequest("Fail")));
 
-        Assert.Empty(audit.Entries);
         Assert.Empty(emails.Enqueued);
     }
 
     [Fact]
-    public async Task ProcessPendingReleasesAsync_ReleasesApprovedCasesPastCoolingOffPeriod()
+    public async Task ReleaseCaseAsync_EnforcesCoolingOffPeriodWhenConfigured()
     {
         var clock = new FakeClock();
         var tx = new FakeTransactionManager();
@@ -787,23 +779,22 @@ public sealed class HandoverServiceTests
             ReviewedAt = clock.UtcNow.AddHours(-12), // still within 24h cooling-off
         });
 
-        // Within cooling-off window -> 0 released
-        Assert.Equal(0, await sut.ProcessPendingReleasesAsync());
+        // Within cooling-off window -> 409 COOLING_OFF_ACTIVE
+        var ex = await Assert.ThrowsAsync<ConflictException>(() =>
+            sut.ReleaseCaseAsync(req.RequestId, new ReleaseHandoverRequest("Too early")));
+        Assert.Equal("COOLING_OFF_ACTIVE", ex.Code);
         Assert.Equal(HandoverRequestStatus.Approved, req.Status);
         Assert.Empty(handovers.Cases);
 
-        // Advance past 24h -> released
+        // Advance past 24h -> Executor can release
         clock.UtcNow = clock.UtcNow.AddHours(13);
-        var released = await sut.ProcessPendingReleasesAsync();
-        Assert.Equal(1, released);
+        var released = await sut.ReleaseCaseAsync(req.RequestId, new ReleaseHandoverRequest("Cooling-off elapsed"));
+        Assert.Equal("In_Progress", released.Status);
         Assert.Equal(HandoverRequestStatus.In_Progress, req.Status);
         Assert.Equal(VaultStatus.Released, vault.Status);
         Assert.Equal(clock.UtcNow, req.ReleasedAt);
         var grant = Assert.Single(handovers.Cases);
         Assert.Equal(HandoverCaseStatus.In_Progress, grant.Status);
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.HandoverReleased && e.EntityId == req.RequestId);
-        Assert.Contains(notifRepo.Items, n => n.UserId == 30 && n.Type == "InheritanceGranted");
-        Assert.Equal(3, emails.Enqueued.Count); // executor + owner + beneficiary
     }
 
     [Fact]

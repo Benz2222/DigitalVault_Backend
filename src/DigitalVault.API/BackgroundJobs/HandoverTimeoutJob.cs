@@ -42,12 +42,6 @@ public sealed class HandoverTimeoutJob : BackgroundService
                 {
                     _logger.LogInformation("HandoverTimeoutJob expired {Count} handover case acceptance(s).", expiredCases);
                 }
-
-                var releasedCases = await handoverService.ProcessPendingReleasesAsync(stoppingToken);
-                if (releasedCases > 0)
-                {
-                    _logger.LogInformation("HandoverTimeoutJob released {Count} approved handover case(s) after cooling-off.", releasedCases);
-                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

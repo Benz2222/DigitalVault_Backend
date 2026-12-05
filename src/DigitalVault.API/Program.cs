@@ -1,6 +1,7 @@
 using DigitalVault.API.Configuration;
 using DigitalVault.API.ExceptionHandling;
 using DigitalVault.API.Extensions;
+using DigitalVault.API.Hubs;
 using DigitalVault.BLL;
 using DigitalVault.BLL.Interfaces;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -14,6 +15,7 @@ builder.Services.AddAuthOptions();
 builder.Services.AddApiAuthentication();
 builder.Services.AddApiControllers();
 builder.Services.AddApiCors();
+builder.Services.AddHandoverRealtime();
 builder.Services.AddApiRateLimiting();
 builder.Services.AddEmailDispatch();
 builder.Services.AddHandoverBackgroundJobs();
@@ -78,6 +80,7 @@ app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<HandoverConversationHub>("/hubs/handover-conversation").RequireCors();
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));
 
 app.Run();

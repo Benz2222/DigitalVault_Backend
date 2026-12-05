@@ -1,3 +1,5 @@
+using DigitalVault.BLL.DTOs.Legal;
+
 namespace DigitalVault.BLL.DTOs.Handover;
 
 public sealed record HandoverCaseSummaryDto(
@@ -65,7 +67,8 @@ public sealed record HandoverDocumentDto(
     long SizeBytes,
     int ReviewRound,
     int UploadedBy,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    VerifySignatureResultDto? LastSignatureVerification = null);
 
 public sealed record CaseTimelineEntryDto(
     long HistoryId,
@@ -109,7 +112,7 @@ public sealed record DeclineCaseRequest(string Reason);
 
 public sealed record SubmitHandoverRequest(string? Note);
 
-public sealed record CompleteHandoverRequest(string? Note);
+public sealed record ReleaseHandoverRequest(string? Note = null);
 
 public sealed record UploadHandoverDocumentRequest(
     Stream Content,
