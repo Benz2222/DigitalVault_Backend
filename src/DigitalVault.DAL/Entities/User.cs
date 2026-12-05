@@ -61,5 +61,7 @@ public partial class User : IHasCreatedAt, IHasUpdatedAt
 
     public virtual ICollection<UserSubscription> UserSubscriptions { get; set; } = new List<UserSubscription>();
 
+    public virtual ProfessionalProfile? ProfessionalProfile { get; set; }
+
     public virtual ICollection<Role> Roles { get; set; } = new List<Role>();
 }

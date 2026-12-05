@@ -79,6 +79,14 @@ public partial class AppDbContext : DbContext
 
     public virtual DbSet<UserSubscription> UserSubscriptions { get; set; }
 
+    public virtual DbSet<ProfessionalProfile> ProfessionalProfiles { get; set; }
+
+    public virtual DbSet<SystemSetting> SystemSettings { get; set; }
+
+    public virtual DbSet<SecurityAlert> SecurityAlerts { get; set; }
+
+    public virtual DbSet<IntegrationSetting> IntegrationSettings { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         var sql = SqlDialect.For(Database.ProviderName);
@@ -448,6 +456,9 @@ public partial class AppDbContext : DbContext
                 .IsUnicode(false);
             entity.Property(e => e.Sha256).HasMaxLength(64).IsFixedLength().IsUnicode(false);
             entity.Property(e => e.StoragePath).HasMaxLength(500);
+            entity.Property(e => e.LastVerifiedSigner).HasMaxLength(200);
+            entity.Property(e => e.LastVerifiedAlgorithm).HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.LastVerifiedProvider).HasMaxLength(100);
 
             entity.HasOne(d => d.Request).WithMany(p => p.HandoverDocuments)
                 .HasForeignKey(d => d.RequestId)
@@ -991,6 +1002,110 @@ public partial class AppDbContext : DbContext
                 .IsUnicode(false)
                 .ValueGeneratedNever();
             entity.Property(e => e.Content).IsRequired();
+        });
+
+        modelBuilder.Entity<ProfessionalProfile>(entity =>
+        {
+            entity.HasKey(e => e.UserId);
+
+            entity.ToTable("PROFESSIONAL_PROFILES", t =>
+            {
+                t.HasCheckConstraint("CK_PROFESSIONAL_PROFILES_ProfessionType", sql.InEnum<ProfessionalType>(nameof(ProfessionalProfile.ProfessionType)));
+                t.HasCheckConstraint("CK_PROFESSIONAL_PROFILES_MaxActiveCases", sql.Gte(nameof(ProfessionalProfile.MaxActiveCases), 1));
+            });
+
+            entity.HasIndex(e => e.VerifiedBy, "IX_PROFESSIONAL_PROFILES_VerifiedBy");
+
+            entity.Property(e => e.UserId).ValueGeneratedNever();
+            AsString(entity.Property(e => e.ProfessionType), 20);
+            entity.Property(e => e.LicenseNumber).HasMaxLength(100);
+            entity.Property(e => e.Organization).HasMaxLength(150);
+
+            entity.HasOne(d => d.User).WithOne(p => p.ProfessionalProfile)
+                .HasForeignKey<ProfessionalProfile>(d => d.UserId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_ProfProfiles_Users");
+
+            entity.HasOne(d => d.VerifiedByNavigation).WithMany()
+                .HasForeignKey(d => d.VerifiedBy)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_ProfProfiles_Verifier");
+        });
+
+        modelBuilder.Entity<SystemSetting>(entity =>
+        {
+            entity.HasKey(e => e.Key);
+
+            entity.ToTable("SYSTEM_SETTINGS");
+
+            entity.HasIndex(e => e.UpdatedBy, "IX_SYSTEM_SETTINGS_UpdatedBy");
+
+            entity.Property(e => e.Key)
+                .HasMaxLength(100)
+                .IsUnicode(false)
+                .ValueGeneratedNever();
+            entity.Property(e => e.Value).HasMaxLength(2000);
+
+            entity.HasOne(d => d.UpdatedByNavigation).WithMany()
+                .HasForeignKey(d => d.UpdatedBy)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_SysSettings_Users");
+        });
+
+        modelBuilder.Entity<SecurityAlert>(entity =>
+        {
+            entity.HasKey(e => e.AlertId);
+
+            entity.ToTable("SECURITY_ALERTS", t =>
+            {
+                t.HasCheckConstraint("CK_SECURITY_ALERTS_Severity", sql.InEnum<SecurityAlertSeverity>(nameof(SecurityAlert.Severity)));
+                t.HasCheckConstraint("CK_SECURITY_ALERTS_Status", sql.InEnum<SecurityAlertStatus>(nameof(SecurityAlert.Status)));
+            });
+
+            entity.HasIndex(e => new { e.Status, e.Severity }, "IX_SECURITY_ALERTS_Status_Severity");
+            entity.HasIndex(e => e.UserId, "IX_SECURITY_ALERTS_UserId");
+            entity.HasIndex(e => e.VaultId, "IX_SECURITY_ALERTS_VaultId");
+            entity.HasIndex(e => e.ResolvedBy, "IX_SECURITY_ALERTS_ResolvedBy");
+
+            entity.Property(e => e.RuleCode)
+                .HasMaxLength(60)
+                .IsUnicode(false);
+            AsString(entity.Property(e => e.Severity), 20);
+            AsString(entity.Property(e => e.Status), 20);
+            entity.Property(e => e.Details).HasMaxLength(1000);
+            entity.Property(e => e.ResolutionNote).HasMaxLength(1000);
+
+            entity.HasOne(d => d.User).WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_SecAlerts_Users");
+
+            entity.HasOne(d => d.Vault).WithMany()
+                .HasForeignKey(d => d.VaultId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_SecAlerts_Vaults");
+
+            entity.HasOne(d => d.ResolvedByNavigation).WithMany()
+                .HasForeignKey(d => d.ResolvedBy)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_SecAlerts_Resolvers");
+        });
+
+        modelBuilder.Entity<IntegrationSetting>(entity =>
+        {
+            entity.HasKey(e => e.Code);
+
+            entity.ToTable("INTEGRATION_SETTINGS");
+
+            entity.Property(e => e.Code)
+                .HasMaxLength(40)
+                .IsUnicode(false)
+                .ValueGeneratedNever();
+            entity.Property(e => e.DisplayName).HasMaxLength(100);
+            entity.Property(e => e.Provider).HasMaxLength(100);
+            entity.Property(e => e.LastCheckStatus)
+                .HasMaxLength(30)
+                .IsUnicode(false);
         });
 
         OnModelCreatingPartial(modelBuilder);

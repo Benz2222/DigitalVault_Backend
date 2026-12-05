@@ -30,6 +30,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
     private readonly IClock _clock;
     private readonly HandoverOptions _handoverOptions;
     private readonly ProofOfLifeOptions _polOptions;
+    private readonly IHandoverRealtimeNotifier _realtime;
 
     public ProofOfLifeMonitorService(
         IProofOfLifeRepository proofOfLife,
@@ -45,7 +46,8 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
         IRandomProvider random,
         IClock clock,
         IOptions<HandoverOptions> handoverOptions,
-        IOptions<ProofOfLifeOptions> polOptions)
+        IOptions<ProofOfLifeOptions> polOptions,
+        IHandoverRealtimeNotifier? realtime = null)
     {
         _proofOfLife = proofOfLife;
         _vaults = vaults;
@@ -61,6 +63,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
         _clock = clock;
         _handoverOptions = handoverOptions.Value;
         _polOptions = polOptions.Value;
+        _realtime = realtime ?? NullHandoverRealtimeNotifier.Instance;
     }
 
     public async Task<int> ProcessDueAsync(CancellationToken ct = default)
@@ -81,6 +84,10 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
             {
                 processed++;
                 EnqueueEmails(outcome.Emails);
+                foreach (var opened in outcome.OpenedCases)
+                {
+                    await _realtime.NotifyCaseStatusChangedAsync(opened.CaseId, opened.Status, opened.Version, ct);
+                }
             }
         }
 
@@ -121,7 +128,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
         return processed;
     }
 
-    private async Task<(bool Processed, List<EmailMessage> Emails)> TriggerUserAsync(
+    private async Task<(bool Processed, List<(int CaseId, string Status, Guid Version)> OpenedCases, List<EmailMessage> Emails)> TriggerUserAsync(
         int userId, DateTime now, CancellationToken ct)
     {
         var pol = await _proofOfLife.GetByUserIdAsync(userId, ct);
@@ -129,7 +136,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
             || pol.Status is not (ProofOfLifeStatus.Active or ProofOfLifeStatus.Warning)
             || pol.NextPingDue.AddDays(pol.GracePeriodDays) > now)
         {
-            return (false, []);
+            return (false, [], []);
         }
 
         pol.Status = ProofOfLifeStatus.Triggered;
@@ -137,6 +144,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
         _audit.Record(AuditActions.ProofOfLifeTriggered, pol.UserId, AuditResults.Success, "ProofOfLife", pol.CheckId);
 
         var emails = new List<EmailMessage>();
+        var openedCases = new List<(int CaseId, string Status, Guid Version)>();
         var activeVaults = await _vaults.GetActiveVaultsByOwnerAsync(pol.UserId, ct);
 
         foreach (var vault in activeVaults)
@@ -168,6 +176,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
             _handoverRequests.Add(request);
             vault.Status = VaultStatus.UnderHandover;
             await _tx.SaveChangesAsync(ct);
+            openedCases.Add((request.RequestId, request.Status.ToString(), request.ConcurrencyStamp));
 
             _handoverRequests.AddStatusHistory(new HandoverStatusHistory
             {
@@ -230,7 +239,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
             }
         }
 
-        return (true, emails);
+        return (true, openedCases, emails);
     }
 
     private async Task<(int? ExecutorId, string? ExecutorEmail, bool WasRandomlyAssigned, IReadOnlyList<EmailMessage> Emails)> ResolveExecutorForVaultAsync(
