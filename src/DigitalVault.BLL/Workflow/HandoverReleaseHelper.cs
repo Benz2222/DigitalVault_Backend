@@ -7,8 +7,8 @@ using DigitalVault.DAL.Repositories.Interfaces;
 namespace DigitalVault.BLL.Workflow;
 
 /// <summary>
-/// Shared transactional release routine used both immediately upon legal approval (when CoolingOffHours &lt;= 0)
-/// and by the background cooling-off job (when CoolingOffHours &gt; 0).
+/// Shared transactional release routine invoked when the Executor releases an approved handover case
+/// to beneficiaries.
 /// </summary>
 internal static class HandoverReleaseHelper
 {
@@ -18,6 +18,8 @@ internal static class HandoverReleaseHelper
         IAuditService audit,
         HandoverRequest handover,
         IReadOnlyList<BeneficiaryAssignment> activeAllocations,
+        int? actorUserId,
+        string actorRole,
         DateTime now,
         string historyReason,
         List<EmailMessage> emails,
@@ -35,8 +37,8 @@ internal static class HandoverReleaseHelper
             FromStatus = fromStatus,
             ToStatus = releasedStatus,
             Action = nameof(HandoverAction.ReleaseGrants),
-            ActorUserId = null,
-            ActorRole = "System",
+            ActorUserId = actorUserId,
+            ActorRole = actorRole,
             Reason = historyReason,
             OccurredAt = now,
         });
@@ -60,7 +62,7 @@ internal static class HandoverReleaseHelper
             grantsCreated++;
         }
 
-        audit.Record(AuditActions.HandoverReleased, null, AuditResults.Success, "HandoverRequest", handover.RequestId);
+        audit.Record(AuditActions.HandoverReleased, actorUserId, AuditResults.Success, "HandoverRequest", handover.RequestId);
 
         AddReleaseNotifications(notifications, handover, activeAllocations, emails);
         return grantsCreated;
@@ -72,13 +74,13 @@ internal static class HandoverReleaseHelper
         IReadOnlyList<BeneficiaryAssignment> activeAllocations,
         List<EmailMessage> emails)
     {
-        var executorMsg = $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been approved and released to beneficiaries.";
+        var executorMsg = $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been released to beneficiaries.";
         if (handover.ExecutorId.HasValue)
         {
             notifications.AddInApp(
                 handover.ExecutorId.Value,
                 "HandoverReleased",
-                "Handover case approved and released",
+                "Handover case released",
                 executorMsg,
                 "HandoverRequest",
                 handover.RequestId);
@@ -87,16 +89,16 @@ internal static class HandoverReleaseHelper
             {
                 emails.Add(notifications.CreateEmail(
                     handover.Executor.Email,
-                    $"Handover case {handover.CaseNumber} approved and released",
+                    $"Handover case {handover.CaseNumber} released",
                     executorMsg));
             }
         }
 
-        var ownerMsg = $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been legally approved and released.";
+        var ownerMsg = $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been released to beneficiaries by the executor.";
         notifications.AddInApp(
             handover.Vault.OwnerId,
             "HandoverReleased",
-            "Handover case approved and released",
+            "Handover case released",
             ownerMsg,
             "HandoverRequest",
             handover.RequestId);
@@ -105,7 +107,7 @@ internal static class HandoverReleaseHelper
         {
             emails.Add(notifications.CreateEmail(
                 handover.Vault.Owner.Email,
-                $"Handover case {handover.CaseNumber} approved and released",
+                $"Handover case {handover.CaseNumber} released",
                 ownerMsg));
         }
 

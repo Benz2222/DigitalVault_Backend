@@ -5,6 +5,8 @@ namespace DigitalVault.BLL.Interfaces;
 
 public interface IHandoverConversationService
 {
+    Task EnsureCanJoinConversationAsync(int caseId, CancellationToken ct = default);
+
     Task<PagedResult<ConversationMessageDto>> GetMessagesAsync(
         int caseId, int page, int pageSize, CancellationToken ct = default);
 

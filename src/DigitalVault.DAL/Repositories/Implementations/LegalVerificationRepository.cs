@@ -139,7 +139,9 @@ internal sealed class LegalVerificationRepository : ILegalVerificationRepository
                     hr.VaultId == vaultId
                     && hr.ExecutorId == u.UserId
                     && StatusSets.OpenHandoverRequest.Contains(hr.Status))
-                && u.LegalVerifications.Count(lv => lv.Status == LegalVerificationStatus.Pending && lv.Request.Status == HandoverRequestStatus.Pending_Legal) < maxActiveCases)
+                && u.LegalVerifications.Count(lv => lv.Status == LegalVerificationStatus.Pending && lv.Request.Status == HandoverRequestStatus.Pending_Legal)
+                    < (u.ProfessionalProfile != null ? u.ProfessionalProfile.MaxActiveCases : maxActiveCases)
+                && (u.ProfessionalProfile == null || u.ProfessionalProfile.IsAcceptingCases))
             .OrderBy(u => u.UserId)
             .Select(u => new VerifierCandidateSnapshot(
                 u.UserId,
@@ -150,7 +152,9 @@ internal sealed class LegalVerificationRepository : ILegalVerificationRepository
                 true,
                 false,
                 u.LegalVerifications.Count(lv => lv.Status == LegalVerificationStatus.Pending && lv.Request.Status == HandoverRequestStatus.Pending_Legal),
-                u.SigningKeys.Any(k => k.Status == SigningKeyStatus.Active && (k.ExpiresAt == null || k.ExpiresAt > now))))
+                u.SigningKeys.Any(k => k.Status == SigningKeyStatus.Active && (k.ExpiresAt == null || k.ExpiresAt > now)),
+                u.ProfessionalProfile == null || u.ProfessionalProfile.IsAcceptingCases,
+                u.ProfessionalProfile != null ? u.ProfessionalProfile.MaxActiveCases : null))
             .ToListAsync(ct);
     }
 
@@ -190,7 +194,9 @@ internal sealed class LegalVerificationRepository : ILegalVerificationRepository
                         && hr.ExecutorId == u.UserId
                         && StatusSets.OpenHandoverRequest.Contains(hr.Status)),
                 u.LegalVerifications.Count(lv => lv.Status == LegalVerificationStatus.Pending && lv.Request.Status == HandoverRequestStatus.Pending_Legal),
-                u.SigningKeys.Any(k => k.Status == SigningKeyStatus.Active && (k.ExpiresAt == null || k.ExpiresAt > now))))
+                u.SigningKeys.Any(k => k.Status == SigningKeyStatus.Active && (k.ExpiresAt == null || k.ExpiresAt > now)),
+                u.ProfessionalProfile == null || u.ProfessionalProfile.IsAcceptingCases,
+                u.ProfessionalProfile != null ? u.ProfessionalProfile.MaxActiveCases : null))
             .FirstOrDefaultAsync(ct);
     }
 
