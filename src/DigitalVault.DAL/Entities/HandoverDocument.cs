@@ -30,6 +30,16 @@ public partial class HandoverDocument : IHasCreatedAt, IHasUpdatedAt
 
     public int UploadedBy { get; set; }
 
+    public bool? LastVerifiedValid { get; set; }
+
+    public string? LastVerifiedSigner { get; set; }
+
+    public string? LastVerifiedAlgorithm { get; set; }
+
+    public DateTime? LastVerifiedAt { get; set; }
+
+    public string? LastVerifiedProvider { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

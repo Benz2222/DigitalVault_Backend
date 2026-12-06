@@ -5,6 +5,7 @@ using DigitalVault.BLL.Integrations;
 using DigitalVault.BLL.Interfaces;
 using DigitalVault.BLL.Security;
 using DigitalVault.BLL.Seed;
+using DigitalVault.BLL.Services.Admin;
 using DigitalVault.BLL.Services.Auth;
 using DigitalVault.BLL.Services.Beneficiary;
 using DigitalVault.BLL.Services.Common;
@@ -98,6 +99,13 @@ public static class DependencyInjection
         services.AddScoped<ILegalReviewService, LegalReviewService>();
         services.AddScoped<IHandoverService, HandoverService>();
         services.AddScoped<IHandoverConversationService, HandoverConversationService>();
+        services.TryAddSingleton<IHandoverRealtimeNotifier, NullHandoverRealtimeNotifier>();
+
+        // Admin governance & intervention
+        services.AddScoped<IAdminUserService, AdminUserService>();
+        services.AddScoped<IAdminHandoverService, AdminHandoverService>();
+        services.AddScoped<IAdminGovernanceService, AdminGovernanceService>();
+        services.AddScoped<IAdminAuditService, AdminAuditService>();
         services.AddScoped<IDevDataSeeder, DevDataSeeder>();
 
         return services;

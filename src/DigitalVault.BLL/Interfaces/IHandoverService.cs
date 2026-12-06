@@ -30,15 +30,10 @@ public interface IHandoverService
     Task<HandoverCaseSummaryDto> SubmitForLegalReviewAsync(
         int caseId, SubmitHandoverRequest request, CancellationToken ct = default);
 
-    Task<HandoverCaseSummaryDto> CompleteCaseAsync(
-        int caseId, CompleteHandoverRequest request, CancellationToken ct = default);
-
-    Task<HandoverCaseSummaryDto> CompleteCaseAsync(
-        int caseId, CompleteHandoverRequest request, UploadHandoverDocumentRequest? completionReport, CancellationToken ct = default);
+    Task<HandoverCaseSummaryDto> ReleaseCaseAsync(
+        int caseId, ReleaseHandoverRequest? request = null, CancellationToken ct = default);
 
     Task<IReadOnlyList<CaseTimelineEntryDto>> GetTimelineAsync(int caseId, CancellationToken ct = default);
 
     Task<int> ProcessExpiredCaseAcceptancesAsync(CancellationToken ct = default);
-
-    Task<int> ProcessPendingReleasesAsync(CancellationToken ct = default);
 }

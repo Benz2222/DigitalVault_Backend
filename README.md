@@ -41,7 +41,21 @@ The quick start above needs **no auth setup**:
   (non-root) the folder is `/tmp/digitalvault-mail`: `docker compose exec api sh -c "cat /tmp/digitalvault-mail/*"`.
 - New passwords must be 12-128 characters with at least one letter and one digit (`PasswordPolicy.MinLength`); login accepts any
   length up to 128 so a wrong short password is a normal 401.
-- Swagger UI is at `/swagger` (Development, or any environment with `Swagger__Enabled=true`; off by default). Browsers on `http://localhost:5173` and `http://localhost:3000` are allowed by CORS.
+- Swagger UI is at `/swagger` (Development, or any environment with `Swagger__Enabled=true`; off by default). Browsers on `http://localhost:5173`, `http://localhost:3000`, `http://localhost:50808`, and `https://digital-vault-psi.vercel.app` are allowed by Development CORS (with `AllowCredentials` for SignalR).
+
+### Handover Conversation Realtime (SignalR)
+
+- **Hub endpoint:** `/hubs/handover-conversation` (`[Authorize(Roles = "Executor,LegalVerifier")]`).
+- **Authentication:** pass JWT via `Authorization: Bearer <token>` on negotiate or `?access_token=<token>` query string on WebSocket/SSE upgrades (handled for `/hubs/*`).
+- **Client-to-server methods:** `JoinCase(int caseId)` (joins SignalR group `case-{caseId}`; throws `HubException("NOT_FOUND")` or `"FORBIDDEN"` if unauthorized) and `LeaveCase(int caseId)`.
+- **Server-to-client events:**
+  - `MessageReceived(int caseId, ConversationMessageDto message)` — pushed after `POST /api/v1/handover-cases/{caseId}/conversation/messages`.
+  - `MessagesRead(int caseId, { readerId, markedCount, readAt })` — pushed after `POST /api/v1/handover-cases/{caseId}/conversation/read` when `markedCount > 0`.
+  - `CaseStatusChanged(int caseId, { status, version })` — pushed whenever the handover case status transitions (`open`, `accept`, `decline`, `submit`, `approve`, `reject`, `request-info`, `release`, `halt`, `complete`, `timeout`).
+- **Conversation REST behavior (`EXE-5`):**
+  - `POST /api/v1/handover-cases/{caseId}/conversation/messages` accepts either `application/json` (`{ "content": "..." }`) or `multipart/form-data` (`content` + `file`).
+  - Writing is allowed in all non-terminal statuses (`Pending_Executor`, `Draft`, `Pending_Legal`, `Additional_Info`, `Approved`, `In_Progress`) and returns `409 CONVERSATION_READ_ONLY` in terminal statuses (`Completed`, `Rejected`, `Declined`, `Cancelled`). Reading messages (`GET`) has no rate limit and remains available in terminal statuses.
+- **Vercel / Render deployment note:** Vercel `/api` rewrites do not proxy WebSockets, so production FE should connect SignalR directly to the Render backend origin, and Render must set `Cors__AllowedOrigins__0=https://digital-vault-psi.vercel.app`.
 
 Outside Development the API **refuses to start** unless these are set (user-secrets or environment variables, never committed):
 `Jwt__SigningKey` and `Otp__HashKey` (at least 32 bytes each), `Jwt__Issuer`/`Jwt__Audience` (defaults in `appsettings.json`),

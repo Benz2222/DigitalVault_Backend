@@ -117,7 +117,9 @@ internal sealed class ExecutorAssignmentRepository : IExecutorAssignmentReposito
                         || ea.Status == ExecutorAssignmentStatus.Pending
                         || ea.Status == ExecutorAssignmentStatus.Active))
                 && u.ExecutorAssignments.Count(ea =>
-                    ea.Status == ExecutorAssignmentStatus.Pending || ea.Status == ExecutorAssignmentStatus.Active) < maxActiveCases)
+                    ea.Status == ExecutorAssignmentStatus.Pending || ea.Status == ExecutorAssignmentStatus.Active)
+                    < (u.ProfessionalProfile != null ? u.ProfessionalProfile.MaxActiveCases : maxActiveCases)
+                && (u.ProfessionalProfile == null || u.ProfessionalProfile.IsAcceptingCases))
             .OrderBy(u => u.UserId)
             .Select(u => new ExecutorCandidateSnapshot(
                 u.UserId,
@@ -131,7 +133,9 @@ internal sealed class ExecutorAssignmentRepository : IExecutorAssignmentReposito
                 u.ExecutorAssignments.Count(ea =>
                     ea.Status == ExecutorAssignmentStatus.Pending || ea.Status == ExecutorAssignmentStatus.Active),
                 false,
-                false))
+                false,
+                u.ProfessionalProfile == null || u.ProfessionalProfile.IsAcceptingCases,
+                u.ProfessionalProfile != null ? u.ProfessionalProfile.MaxActiveCases : null))
             .ToListAsync(ct);
     }
 
@@ -144,7 +148,9 @@ internal sealed class ExecutorAssignmentRepository : IExecutorAssignmentReposito
                 && u.Roles.Any(r => r.RoleName == ExecutorRoleName)
                 && (u.Authentication == null || u.Authentication.LockedUntil == null || u.Authentication.LockedUntil <= now)
                 && u.ExecutorAssignments.Count(ea =>
-                    ea.Status == ExecutorAssignmentStatus.Pending || ea.Status == ExecutorAssignmentStatus.Active) < maxActiveCases);
+                    ea.Status == ExecutorAssignmentStatus.Pending || ea.Status == ExecutorAssignmentStatus.Active)
+                    < (u.ProfessionalProfile != null ? u.ProfessionalProfile.MaxActiveCases : maxActiveCases)
+                && (u.ProfessionalProfile == null || u.ProfessionalProfile.IsAcceptingCases));
 
         if (vaultId.HasValue)
         {
@@ -223,7 +229,9 @@ internal sealed class ExecutorAssignmentRepository : IExecutorAssignmentReposito
                 _context.ExecutorAssignments.Any(ea =>
                     ea.VaultId == vaultId
                     && ea.ExecutorId == u.UserId
-                    && (ea.Status == ExecutorAssignmentStatus.Pending || ea.Status == ExecutorAssignmentStatus.Active))))
+                    && (ea.Status == ExecutorAssignmentStatus.Pending || ea.Status == ExecutorAssignmentStatus.Active)),
+                u.ProfessionalProfile == null || u.ProfessionalProfile.IsAcceptingCases,
+                u.ProfessionalProfile != null ? u.ProfessionalProfile.MaxActiveCases : null))
             .FirstOrDefaultAsync(ct);
     }
 

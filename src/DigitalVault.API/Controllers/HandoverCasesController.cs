@@ -36,12 +36,21 @@ public sealed class HandoverCasesController : ControllerBase
     public async Task<ActionResult<IReadOnlyList<CaseTimelineEntryDto>>> GetTimeline(int caseId, CancellationToken ct)
         => Ok(await _handover.GetTimelineAsync(caseId, ct));
 
+    /// <summary>
+    /// Lists conversation messages for a handover case (no rate limit).
+    /// Allowed for the currently assigned Executor and Legal Verifier across both active and terminal case states.
+    /// </summary>
     [HttpGet("{caseId:int}/conversation/messages")]
     [Authorize(Policy = Policies.RequireHandoverConversation)]
     public async Task<ActionResult<PagedResult<ConversationMessageDto>>> GetMessages(
         int caseId, [FromQuery] PagingQuery query, CancellationToken ct)
         => Ok(await _conversations.GetMessagesAsync(caseId, query.Page, query.PageSize, ct));
 
+    /// <summary>
+    /// Sends a message in the handover case conversation and broadcasts <c>MessageReceived</c> over SignalR.
+    /// Supports either <c>application/json</c> (<c>{ "content": "..." }</c>) or <c>multipart/form-data</c> (<c>content</c> and/or <c>file</c>).
+    /// Returns <c>409 CONVERSATION_READ_ONLY</c> once the case is in a terminal state (<c>Completed</c>, <c>Rejected</c>, <c>Declined</c>, <c>Cancelled</c>).
+    /// </summary>
     [HttpPost("{caseId:int}/conversation/messages")]
     [Authorize(Policy = Policies.RequireHandoverConversation)]
     [EnableRateLimiting("upload")]
@@ -110,6 +119,9 @@ public sealed class HandoverCasesController : ControllerBase
         throw new UnsupportedMediaTypeException("Content-Type must be application/json or multipart/form-data.");
     }
 
+    /// <summary>
+    /// Marks unread messages from the counterpart as read and broadcasts <c>MessagesRead</c> over SignalR when <c>markedCount &gt; 0</c>.
+    /// </summary>
     [HttpPost("{caseId:int}/conversation/read")]
     [Authorize(Policy = Policies.RequireHandoverConversation)]
     public async Task<ActionResult<MarkConversationReadResultDto>> MarkRead(int caseId, CancellationToken ct)

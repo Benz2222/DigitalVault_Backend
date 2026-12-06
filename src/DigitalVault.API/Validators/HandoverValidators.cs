@@ -23,17 +23,9 @@ public sealed class SubmitHandoverRequestValidator : AbstractValidator<SubmitHan
     }
 }
 
-public sealed class CompleteHandoverRequestValidator : AbstractValidator<CompleteHandoverRequest>
+public sealed class ReleaseHandoverRequestValidator : AbstractValidator<ReleaseHandoverRequest>
 {
-    public CompleteHandoverRequestValidator()
-    {
-        RuleFor(x => x.Note).MaximumLength(1000);
-    }
-}
-
-public sealed class CompleteHandoverFormValidator : AbstractValidator<CompleteHandoverForm>
-{
-    public CompleteHandoverFormValidator()
+    public ReleaseHandoverRequestValidator()
     {
         RuleFor(x => x.Note).MaximumLength(1000);
     }

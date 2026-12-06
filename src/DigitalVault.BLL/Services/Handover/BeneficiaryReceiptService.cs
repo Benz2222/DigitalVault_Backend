@@ -21,6 +21,7 @@ public sealed class BeneficiaryReceiptService : IBeneficiaryReceiptService
     private readonly IEmailDispatcher _emailDispatcher;
     private readonly ICurrentUser _currentUser;
     private readonly IClock _clock;
+    private readonly IHandoverRealtimeNotifier _realtime;
 
     public BeneficiaryReceiptService(
         IHandoverRequestRepository handoverRequests,
@@ -30,7 +31,8 @@ public sealed class BeneficiaryReceiptService : IBeneficiaryReceiptService
         ITransactionManager tx,
         IEmailDispatcher emailDispatcher,
         ICurrentUser currentUser,
-        IClock clock)
+        IClock clock,
+        IHandoverRealtimeNotifier? realtime = null)
     {
         _handoverRequests = handoverRequests;
         _assignments = assignments;
@@ -40,6 +42,7 @@ public sealed class BeneficiaryReceiptService : IBeneficiaryReceiptService
         _emailDispatcher = emailDispatcher;
         _currentUser = currentUser;
         _clock = clock;
+        _realtime = realtime ?? NullHandoverRealtimeNotifier.Instance;
     }
 
     public async Task<BeneficiaryReceiptDto> ConfirmReceiptAsync(
@@ -175,12 +178,27 @@ public sealed class BeneficiaryReceiptService : IBeneficiaryReceiptService
                 receipt.ConfirmationNote,
                 receipt.ConfirmedAt);
 
-            return (Dto: dto, Emails: emails);
+            return (
+                Dto: dto,
+                AutoCompleted: autoCompleted,
+                RequestId: handoverCase.RequestId,
+                RequestStatus: handoverCase.Request.Status.ToString(),
+                RequestVersion: handoverCase.Request.ConcurrencyStamp,
+                Emails: emails);
         }, IsolationLevel.Serializable, ct));
 
         foreach (var email in outcome.Emails)
         {
             _emailDispatcher.Enqueue(email);
+        }
+
+        if (outcome.AutoCompleted)
+        {
+            await _realtime.NotifyCaseStatusChangedAsync(
+                outcome.RequestId,
+                outcome.RequestStatus,
+                outcome.RequestVersion,
+                ct);
         }
 
         return outcome.Dto;

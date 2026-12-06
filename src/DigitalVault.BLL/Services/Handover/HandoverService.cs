@@ -47,6 +47,7 @@ public sealed class HandoverService : IHandoverService
     private readonly IRandomProvider _random;
     private readonly IClock _clock;
     private readonly HandoverOptions _handoverOptions;
+    private readonly IHandoverRealtimeNotifier _realtime;
 
     public HandoverService(
         IHandoverRequestRepository handoverRequests,
@@ -67,7 +68,8 @@ public sealed class HandoverService : IHandoverService
         ICurrentUser currentUser,
         IRandomProvider random,
         IClock clock,
-        IOptions<HandoverOptions> handoverOptions)
+        IOptions<HandoverOptions> handoverOptions,
+        IHandoverRealtimeNotifier? realtime = null)
     {
         _handoverRequests = handoverRequests;
         _vaults = vaults;
@@ -88,6 +90,7 @@ public sealed class HandoverService : IHandoverService
         _random = random;
         _clock = clock;
         _handoverOptions = handoverOptions.Value;
+        _realtime = realtime ?? NullHandoverRealtimeNotifier.Instance;
     }
 
     public async Task<HandoverCaseSummaryDto> OpenByExecutorAsync(int assignmentId, CancellationToken ct = default)
@@ -202,6 +205,7 @@ public sealed class HandoverService : IHandoverService
         }, IsolationLevel.Serializable, ct));
 
         EnqueueEmails(outcome.Emails);
+        await NotifyStatusChangedAsync(outcome.Dto, ct);
         return outcome.Dto;
     }
 
@@ -413,6 +417,7 @@ public sealed class HandoverService : IHandoverService
         }, IsolationLevel.Serializable, ct));
 
         EnqueueEmails(outcome.Emails);
+        await NotifyStatusChangedAsync(outcome.Dto, ct);
         return outcome.Dto;
     }
 
@@ -574,6 +579,7 @@ public sealed class HandoverService : IHandoverService
         }, IsolationLevel.Serializable, ct));
 
         EnqueueEmails(outcome.Emails);
+        await NotifyStatusChangedAsync(outcome.Dto, ct);
         return outcome.Dto;
     }
 
@@ -769,6 +775,7 @@ public sealed class HandoverService : IHandoverService
             }, IsolationLevel.Serializable, ct));
 
             EnqueueEmails(outcome.Emails);
+            await NotifyStatusChangedAsync(outcome.Dto, ct);
             return outcome.Dto;
         }
         catch (BusinessRuleException ex) when (ex.Code == LegalVerifierAssignmentService.NoEligibleLegalVerifierCode)
@@ -778,33 +785,17 @@ public sealed class HandoverService : IHandoverService
         }
     }
 
-    public Task<HandoverCaseSummaryDto> CompleteCaseAsync(
-        int caseId, CompleteHandoverRequest request, CancellationToken ct = default)
-        => CompleteCaseAsync(caseId, request, completionReport: null, ct);
-
-    public async Task<HandoverCaseSummaryDto> CompleteCaseAsync(
+    public async Task<HandoverCaseSummaryDto> ReleaseCaseAsync(
         int caseId,
-        CompleteHandoverRequest request,
-        UploadHandoverDocumentRequest? completionReport,
+        ReleaseHandoverRequest? request = null,
         CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
         var actorId = RequireUserId();
         var preCheck = await _caseAccess.GetForAssignedExecutorAsync(
-            caseId, actorId, requireActiveAssignment: true, deniedAuditAction: AuditActions.HandoverCompleted, ct: ct);
-        HandoverStateMachine.EnsureCanTransition(preCheck.Status, HandoverAction.CompleteHandover);
+            caseId, actorId, requireActiveAssignment: true, deniedAuditAction: AuditActions.HandoverReleased, ct: ct);
+        HandoverStateMachine.EnsureCanTransition(preCheck.Status, HandoverAction.ReleaseGrants);
 
-        ValidatedFile? validatedReport = null;
-        if (completionReport is not null)
-        {
-            validatedReport = await FileValidationRules.ValidateAndReadAsync(
-                completionReport.Content,
-                completionReport.FileName,
-                completionReport.ContentType,
-                completionReport.Length,
-                FileValidationRules.DefaultMaxFileBytes,
-                ct);
-        }
+        var note = TextUtil.TruncateOrNull(request?.Note?.Trim(), 1000);
 
         var outcome = await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
         {
@@ -812,101 +803,55 @@ public sealed class HandoverService : IHandoverService
             var handover = await _handoverRequests.GetByIdForExecutorAsync(caseId, actorId, token)
                 ?? throw new NotFoundException("The requested handover case was not found.");
 
-            var nextStatus = HandoverStateMachine.EnsureCanTransition(handover.Status, HandoverAction.CompleteHandover);
+            HandoverStateMachine.EnsureCanTransition(handover.Status, HandoverAction.ReleaseGrants);
 
-            var fromStatus = handover.Status;
-            handover.Status = nextStatus;
-            handover.CompletedAt = now;
-            handover.Vault.Status = VaultStatus.Closed;
-
-            var openAssignment = await _assignments.GetOpenByVaultAsync(handover.VaultId, token);
-            if (openAssignment is not null)
+            if (_handoverOptions.CoolingOffHours > 0)
             {
-                openAssignment.Status = ExecutorAssignmentStatus.Completed;
-                openAssignment.EndedAt = now;
-                openAssignment.EndReason = "Handover completed.";
-            }
+                var approvedVerification = handover.LegalVerifications
+                    .Where(v => v.Status == LegalVerificationStatus.Approved && v.ReviewedAt is not null)
+                    .OrderByDescending(v => v.Round)
+                    .FirstOrDefault();
 
-            if (validatedReport is not null)
-            {
-                var storageKey = $"hc/{caseId}/{Guid.NewGuid():N}";
-                var encryptedBytes = _encryption.Encrypt(validatedReport.Content, actorId, DocumentEncryptionPurpose);
-                _files.Add(storageKey, encryptedBytes);
-
-                var maxRound = await _legalVerifications.GetMaxRoundAsync(caseId, token);
-                var reportDoc = new HandoverDocument
+                if (approvedVerification?.ReviewedAt is DateTime approvedAt)
                 {
-                    RequestId = caseId,
-                    DocumentType = HandoverDocumentType.CompletionReport,
-                    Status = HandoverDocumentStatus.Active,
-                    FileName = TextUtil.Truncate(validatedReport.SafeFileName, 255),
-                    FileType = validatedReport.ContentType,
-                    StoragePath = storageKey,
-                    IsEncrypted = true,
-                    Sha256 = validatedReport.Sha256Hex,
-                    SizeBytes = validatedReport.SizeBytes,
-                    ReviewRound = maxRound + 1,
-                    UploadedBy = actorId,
-                };
-
-                _handoverRequests.AddDocument(reportDoc);
-                await _tx.SaveChangesAsync(token);
-
-                _audit.Record(
-                    AuditActions.HandoverDocumentUploaded,
-                    actorId,
-                    AuditResults.Success,
-                    "HandoverDocument",
-                    reportDoc.HandoverDocumentId);
+                    var releaseAvailableAt = approvedAt.AddHours(_handoverOptions.CoolingOffHours);
+                    if (now < releaseAvailableAt)
+                    {
+                        throw new ConflictException(
+                            $"Handover case is within the cooling-off period and cannot be released until {releaseAvailableAt:O}.",
+                            "COOLING_OFF_ACTIVE");
+                    }
+                }
             }
 
-            var note = TextUtil.TruncateOrNull(request.Note?.Trim(), 1000);
-            _handoverRequests.AddStatusHistory(new HandoverStatusHistory
+            var activeAllocations = await _vaults.GetActiveAllocationsForVaultAsync(handover.VaultId, token);
+            if (activeAllocations.Count == 0)
             {
-                RequestId = handover.RequestId,
-                FromStatus = fromStatus,
-                ToStatus = nextStatus,
-                Action = nameof(HandoverAction.CompleteHandover),
-                ActorUserId = actorId,
-                ActorRole = RoleNames.Executor,
-                Reason = note ?? "Handover completed by executor.",
-                OccurredAt = now,
-            });
-
-            _audit.Record(AuditActions.HandoverCompleted, actorId, AuditResults.Success, "HandoverRequest", handover.RequestId);
-            _audit.Record(AuditActions.VaultClosed, actorId, AuditResults.Success, "Vault", handover.VaultId);
+                throw new BusinessRuleException(
+                    "Cannot release handover case because the vault has no active beneficiary allocations.",
+                    "CANNOT_RELEASE");
+            }
 
             var emails = new List<EmailMessage>();
-            var ownerMsg = $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been marked completed. The vault is now closed.";
-            _notifications.AddInApp(
-                handover.Vault.OwnerId,
-                "HandoverCompleted",
-                "Handover completed",
-                ownerMsg,
-                "HandoverRequest",
-                handover.RequestId);
-
-            if (!string.IsNullOrWhiteSpace(handover.Vault.Owner?.Email))
-            {
-                emails.Add(_notifications.CreateEmail(
-                    handover.Vault.Owner.Email,
-                    $"Handover case {handover.CaseNumber} completed",
-                    ownerMsg));
-            }
-
-            _notifications.AddInApp(
+            await HandoverReleaseHelper.ReleaseGrantsInTransactionAsync(
+                _handoverRequests,
+                _notifications,
+                _audit,
+                handover,
+                activeAllocations,
                 actorId,
-                "HandoverCompleted",
-                "Handover completed",
-                $"You have completed handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}'.",
-                "HandoverRequest",
-                handover.RequestId);
+                RoleNames.Executor,
+                now,
+                note ?? "Beneficiary access grants released by executor.",
+                emails,
+                token);
 
             await _tx.SaveChangesAsync(token);
             return (Dto: handover.ToSummaryDto(), Emails: emails);
         }, IsolationLevel.Serializable, ct));
 
         EnqueueEmails(outcome.Emails);
+        await NotifyStatusChangedAsync(outcome.Dto, ct);
         return outcome.Dto;
     }
 
@@ -939,7 +884,7 @@ public sealed class HandoverService : IHandoverService
                     || handover.ExecutorAcceptDeadline is null
                     || handover.ExecutorAcceptDeadline > now)
                 {
-                    return (Processed: false, Emails: new List<EmailMessage>());
+                    return (Processed: false, CaseId: 0, Status: string.Empty, Version: Guid.Empty, Emails: new List<EmailMessage>());
                 }
 
                 var previousExecutorId = handover.ExecutorId;
@@ -1060,77 +1005,19 @@ public sealed class HandoverService : IHandoverService
                 }
 
                 _audit.Record(AuditActions.HandoverDeclined, null, AuditResults.Success, "HandoverRequest", handover.RequestId);
-                return (Processed: true, Emails: emails);
+                return (
+                    Processed: true,
+                    CaseId: handover.RequestId,
+                    Status: handover.Status.ToString(),
+                    Version: handover.ConcurrencyStamp,
+                    Emails: emails);
             }, IsolationLevel.Serializable, ct));
 
             if (outcome.Processed)
             {
                 processed++;
                 EnqueueEmails(outcome.Emails);
-            }
-        }
-
-        return processed;
-    }
-
-    public async Task<int> ProcessPendingReleasesAsync(CancellationToken ct = default)
-    {
-        if (_handoverOptions.CoolingOffHours <= 0)
-        {
-            return 0;
-        }
-
-        var now = _clock.UtcNow;
-        var releaseBeforeUtc = now.AddHours(-_handoverOptions.CoolingOffHours);
-        var ready = await _handoverRequests.GetApprovedReadyForReleaseAsync(releaseBeforeUtc, ExpirationBatchSize, ct);
-        var processed = 0;
-
-        foreach (var candidate in ready)
-        {
-            var outcome = await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
-            {
-                var handover = await _handoverRequests.GetByIdAsync(candidate.RequestId, token);
-                if (handover is null || handover.Status != HandoverRequestStatus.Approved)
-                {
-                    return (Processed: false, Emails: new List<EmailMessage>());
-                }
-
-                var approvedVerification = handover.LegalVerifications
-                    .Where(v => v.Status == LegalVerificationStatus.Approved && v.ReviewedAt is not null)
-                    .OrderByDescending(v => v.Round)
-                    .FirstOrDefault();
-
-                if (approvedVerification is null || approvedVerification.ReviewedAt > releaseBeforeUtc)
-                {
-                    return (Processed: false, Emails: new List<EmailMessage>());
-                }
-
-                var activeAllocations = await _vaults.GetActiveAllocationsForVaultAsync(handover.VaultId, token);
-                if (activeAllocations.Count == 0)
-                {
-                    return (Processed: false, Emails: new List<EmailMessage>());
-                }
-
-                var emails = new List<EmailMessage>();
-                await HandoverReleaseHelper.ReleaseGrantsInTransactionAsync(
-                    _handoverRequests,
-                    _notifications,
-                    _audit,
-                    handover,
-                    activeAllocations,
-                    now,
-                    "Beneficiary access grants released after cooling-off period.",
-                    emails,
-                    token);
-
-                await _tx.SaveChangesAsync(token);
-                return (Processed: true, Emails: emails);
-            }, IsolationLevel.Serializable, ct));
-
-            if (outcome.Processed)
-            {
-                processed++;
-                EnqueueEmails(outcome.Emails);
+                await _realtime.NotifyCaseStatusChangedAsync(outcome.CaseId, outcome.Status, outcome.Version, ct);
             }
         }
 
@@ -1422,4 +1309,7 @@ public sealed class HandoverService : IHandoverService
             _emailDispatcher.Enqueue(email);
         }
     }
+
+    private Task NotifyStatusChangedAsync(HandoverCaseSummaryDto dto, CancellationToken ct)
+        => _realtime.NotifyCaseStatusChangedAsync(dto.CaseId, dto.Status, dto.Version, ct);
 }

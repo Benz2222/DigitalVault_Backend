@@ -1,0 +1,504 @@
+using DigitalVault.BLL.Common;
+using DigitalVault.BLL.Configuration;
+using DigitalVault.BLL.DTOs.Admin;
+using DigitalVault.BLL.DTOs.Conversation;
+using DigitalVault.BLL.Exceptions;
+using DigitalVault.BLL.Integrations;
+using DigitalVault.BLL.Interfaces;
+using DigitalVault.BLL.Rules;
+using DigitalVault.BLL.Security;
+using DigitalVault.BLL.Services.Admin;
+using DigitalVault.BLL.Services.Auth;
+using DigitalVault.BLL.Services.Common;
+using DigitalVault.BLL.Services.Executor;
+using DigitalVault.DAL.Entities;
+using DigitalVault.DAL.Enums;
+using DigitalVault.DAL.Repositories.Interfaces;
+using DigitalVault.Tests.Unit.Handover;
+using Microsoft.Extensions.Options;
+
+namespace DigitalVault.Tests.Unit.Admin;
+
+public sealed class AdminServicesTests
+{
+    [Fact]
+    public async Task CreateUserAsync_Executor_CreatesProfileRotatesStampAndQueuesSetupEmail()
+    {
+        var clock = new FakeClock();
+        var tx = new FakeTransactionManager();
+        var currentUser = new FakeCurrentUser { UserId = 1, Roles = [RoleNames.Admin] };
+        var usersRepo = new InMemoryAdminUserRepo();
+        var authUsers = new InMemoryBasicUserRepo(usersRepo);
+        var refreshRepo = new InMemoryRefreshTokenRepo();
+        var otpRepo = new FakeOtpChallengeRepository(() => clock.UtcNow);
+        var otp = new OtpService(otpRepo, new FakeRandomProvider(123456), Options.Create(HandoverTestOptions.DefaultOtp));
+        var sessions = new SessionIssuer(new StubTokenService(), refreshRepo, currentUser);
+        var audit = new FakeAuditService();
+        var emails = new FakeEmailDispatcher();
+
+        var sut = new AdminUserService(
+            usersRepo, authUsers, otp, sessions, audit, tx, emails, currentUser, clock,
+            Options.Create(HandoverTestOptions.DefaultHandover));
+
+        var created = await sut.CreateUserAsync(new CreateAdminUserRequest(
+            "Le Executor",
+            "new.exec@digitalvault.dev",
+            RoleNames.Executor,
+            new CreateAdminUserProfileInput(MaxActiveCases: 5, IsAcceptingCases: true, LicenseNumber: "LIC-99", Organization: "TrustCo")));
+
+        Assert.Equal("new.exec@digitalvault.dev", created.Email);
+        Assert.Equal("Active", created.Status);
+        Assert.Equal([RoleNames.Executor], created.Roles);
+        Assert.False(created.HasPassword);
+        Assert.NotNull(created.ProfessionalProfile);
+        Assert.Equal(5, created.ProfessionalProfile!.MaxActiveCases);
+        Assert.Equal("LIC-99", created.ProfessionalProfile.LicenseNumber);
+        Assert.Single(otpRepo.Challenges, c => c.Purpose == OtpPurpose.PasswordReset);
+        Assert.Single(emails.Enqueued);
+        Assert.Contains(audit.Entries, e => e.Action == AuditActions.AdminUserCreated && e.UserId == 1);
+    }
+
+    [Fact]
+    public async Task UpdateRolesAsync_SelfRemoveAdmin_AndLockSelf_Throw422()
+    {
+        var clock = new FakeClock();
+        var tx = new FakeTransactionManager();
+        var currentUser = new FakeCurrentUser { UserId = 1, Roles = [RoleNames.Admin] };
+        var usersRepo = new InMemoryAdminUserRepo();
+        usersRepo.SeedUser(1, "admin@digitalvault.dev", RoleNames.Admin);
+        var authUsers = new InMemoryBasicUserRepo(usersRepo);
+        var refreshRepo = new InMemoryRefreshTokenRepo();
+        var otpRepo = new FakeOtpChallengeRepository(() => clock.UtcNow);
+        var otp = new OtpService(otpRepo, new FakeRandomProvider(123456), Options.Create(HandoverTestOptions.DefaultOtp));
+        var sessions = new SessionIssuer(new StubTokenService(), refreshRepo, currentUser);
+        var audit = new FakeAuditService();
+        var emails = new FakeEmailDispatcher();
+
+        var sut = new AdminUserService(
+            usersRepo, authUsers, otp, sessions, audit, tx, emails, currentUser, clock,
+            Options.Create(HandoverTestOptions.DefaultHandover));
+
+        var roleEx = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            sut.UpdateRolesAsync(1, new UpdateUserRolesRequest([RoleNames.Owner])));
+        Assert.Equal("CANNOT_REMOVE_OWN_ADMIN_ROLE", roleEx.Code);
+
+        var lockEx = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            sut.LockUserAsync(1, new LockUserRequest("Self lock attempt")));
+        Assert.Equal("CANNOT_LOCK_SELF", lockEx.Code);
+    }
+
+    [Fact]
+    public async Task LockAndUnlockUser_RevokesTokensRotatesStamp_AndUpdatesProfile()
+    {
+        var clock = new FakeClock();
+        var tx = new FakeTransactionManager();
+        var currentUser = new FakeCurrentUser { UserId = 1, Roles = [RoleNames.Admin] };
+        var usersRepo = new InMemoryAdminUserRepo();
+        var target = usersRepo.SeedUser(2, "exec2@digitalvault.dev", RoleNames.Executor);
+        var initialStamp = target.SecurityStamp;
+
+        var authUsers = new InMemoryBasicUserRepo(usersRepo);
+        var refreshRepo = new InMemoryRefreshTokenRepo();
+        refreshRepo.Tokens.Add(new RefreshToken
+        {
+            UserId = 2,
+            TokenHash = "abc",
+            FamilyId = Guid.NewGuid(),
+            ExpiresAt = clock.UtcNow.AddDays(5),
+            SecurityStamp = initialStamp,
+        });
+        var otp = new OtpService(new FakeOtpChallengeRepository(() => clock.UtcNow), new FakeRandomProvider(0), Options.Create(HandoverTestOptions.DefaultOtp));
+        var sessions = new SessionIssuer(new StubTokenService(), refreshRepo, currentUser);
+        var audit = new FakeAuditService();
+        var emails = new FakeEmailDispatcher();
+
+        var sut = new AdminUserService(
+            usersRepo, authUsers, otp, sessions, audit, tx, emails, currentUser, clock,
+            Options.Create(HandoverTestOptions.DefaultHandover));
+
+        var locked = await sut.LockUserAsync(2, new LockUserRequest("Suspicious activity"));
+        Assert.Equal("Locked", locked.Status);
+        Assert.NotEqual(initialStamp, target.SecurityStamp);
+        Assert.All(refreshRepo.Tokens, t => Assert.Equal(RefreshTokenRevokedReason.AdminRevoked, t.RevokedReason));
+
+        var unlocked = await sut.UnlockUserAsync(2);
+        Assert.Equal("Active", unlocked.Status);
+
+        var profile = await sut.UpdateProfessionalProfileAsync(
+            2, new UpdateProfessionalProfileRequest(3, false, "NOTARY-7", "LawFirm"));
+        Assert.Equal("Executor", profile.ProfessionType);
+        Assert.Equal(3, profile.MaxActiveCases);
+        Assert.False(profile.IsAcceptingCases);
+
+        // Verify ExecutorEligibilityRules respects IsAcceptingCases = false from B3
+        var snapshot = new ExecutorCandidateSnapshot(
+            UserId: 2,
+            FullName: "Exec 2",
+            Email: "exec2@digitalvault.dev",
+            Status: UserStatus.Active,
+            LockedUntil: null,
+            HasExecutorRole: true,
+            IsVaultOwner: false,
+            IsVaultBeneficiary: false,
+            OpenAssignmentCount: 0,
+            HasEndedAssignmentOnVault: false,
+            HasOpenAssignmentOnVault: false,
+            IsAcceptingCases: profile.IsAcceptingCases,
+            ProfileMaxActiveCases: profile.MaxActiveCases);
+
+        var eval = ExecutorEligibilityRules.Evaluate(snapshot, 10, clock.UtcNow);
+        Assert.False(eval.IsEligible);
+    }
+
+    [Fact]
+    public async Task AdminHandoverService_MasksSecrets_ReassignsAndCancelsWithSignalR()
+    {
+        var clock = new FakeClock();
+        var tx = new FakeTransactionManager();
+        var currentUser = new FakeCurrentUser { UserId = 1, Roles = [RoleNames.Admin] };
+        var handovers = new FakeHandoverRequestRepository(() => tx.SaveChangesCallCount);
+        var assignments = new FakeExecutorAssignmentRepository(() => tx.SaveChangesCallCount);
+        var verifications = new FakeLegalVerificationRepository();
+        var vaults = new FakeVaultRepository();
+        var notifRepo = new FakeNotificationRepository();
+        var notifications = new NotificationService(notifRepo);
+        var audit = new FakeAuditService();
+        var emails = new FakeEmailDispatcher();
+        var random = new FakeRandomProvider(0);
+        var realtime = new RecordingRealtimeNotifier();
+        var options = Options.Create(HandoverTestOptions.DefaultHandover);
+        var selection = new ExecutorSelectionService(assignments, vaults, notifRepo, notifications, audit, random, tx, emails, clock, options);
+
+        var owner = new User { UserId = 10, FullName = "Owner", Email = "owner@test.dev", Status = UserStatus.Active };
+        var exec1 = new User { UserId = 20, FullName = "Exec 1", Email = "e1@test.dev", Status = UserStatus.Active };
+        var exec2 = new User { UserId = 21, FullName = "Exec 2", Email = "e2@test.dev", Status = UserStatus.Active };
+        var ben = new User { UserId = 30, FullName = "Ben", Email = "ben@test.dev", Status = UserStatus.Active };
+
+        var vault = new Vault
+        {
+            VaultId = 1,
+            OwnerId = 10,
+            Owner = owner,
+            VaultName = "Secret Vault",
+            Status = VaultStatus.UnderHandover,
+            HandoverInstructionsEncrypted = [1, 2, 3],
+        };
+        var assignMeta = new BeneficiaryAssignment
+        {
+            AssignmentId = 5,
+            AssetId = 100,
+            BeneficiaryId = 30,
+            Beneficiary = ben,
+            Allocation = 100m,
+            Status = BeneficiaryAssignmentStatus.Active,
+        };
+        vault.DigitalAssets.Add(new DigitalAsset
+        {
+            AssetId = 100,
+            VaultId = 1,
+            AssetName = "Seed Phrase",
+            AssetType = "CryptoWallet",
+            Status = AssetStatus.Active,
+            EncryptedPayload = [9, 9],
+            HandoverInstructionsEncrypted = [8, 8],
+            BeneficiaryAssignments = [assignMeta],
+        });
+
+        var oldAssignment = new ExecutorAssignment
+        {
+            ExecutorAssignmentId = 7,
+            VaultId = 1,
+            ExecutorId = 20,
+            Executor = exec1,
+            Vault = vault,
+            Status = ExecutorAssignmentStatus.Active,
+            AssignmentMethod = ExecutorAssignmentMethod.OwnerNominated,
+            AssignedAt = clock.UtcNow.AddDays(-2),
+        };
+        assignments.Assignments.Add(oldAssignment);
+        assignments.Candidates.Add(new ExecutorCandidateSnapshot(
+            21, exec2.FullName, exec2.Email, UserStatus.Active, null, true, false, false, 0, false, false));
+
+        var grant = new HandoverCase
+        {
+            HandoverId = 50,
+            RequestId = 1,
+            AssignmentId = 5,
+            Assignment = assignMeta,
+            Status = HandoverCaseStatus.In_Progress,
+            GrantedAt = clock.UtcNow,
+        };
+        var req = new HandoverRequest
+        {
+            RequestId = 1,
+            VaultId = 1,
+            Vault = vault,
+            ExecutorId = 20,
+            Executor = exec1,
+            CaseNumber = "HC-2026-ADM1",
+            RequestType = HandoverRequestType.ExecutorReport,
+            Status = HandoverRequestStatus.Draft,
+            InitiatedAt = clock.UtcNow.AddDays(-1),
+            HandoverCases = [grant],
+        };
+        handovers.Requests.Add(req);
+
+        var adminHandoverRepo = new InMemoryAdminHandoverRepo(handovers);
+        var sut = new AdminHandoverService(
+            adminHandoverRepo, handovers, assignments, verifications, selection,
+            notifications, audit, tx, emails, currentUser, random, clock, options, realtime);
+
+        // Detail masks VaultHandoverInstructions & Asset HandoverInstructions
+        var detail = await sut.GetCaseDetailAsync(1);
+        Assert.Null(detail.VaultHandoverInstructions);
+        Assert.All(detail.Assets, a => Assert.Null(a.HandoverInstructions));
+
+        // Reassign executor Draft -> Pending_Executor
+        var reassigned = await sut.ReassignExecutorAsync(1, new AdminReassignExecutorRequest(21, "Executor unresponsive"));
+        Assert.Equal("Pending_Executor", reassigned.Status);
+        Assert.Equal(21, reassigned.ExecutorId);
+        Assert.Equal(ExecutorAssignmentStatus.Replaced, oldAssignment.Status);
+
+        // Move to Approved + In_Progress then Admin cancels -> revokes grants & resets Vault Active
+        req.Status = HandoverRequestStatus.Approved;
+        var cancelled = await sut.CancelCaseAsync(1, new AdminCancelCaseRequest("Court stay order"));
+        Assert.Equal("Cancelled", cancelled.Status);
+        Assert.Equal(VaultStatus.Active, vault.Status);
+        Assert.Equal(HandoverCaseStatus.Cancelled, grant.Status);
+        Assert.Equal(["Pending_Executor", "Cancelled"], realtime.Statuses);
+    }
+
+    [Fact]
+    public async Task GovernanceService_PoliciesAlertsIntegrationsAndAuditWork()
+    {
+        var clock = new FakeClock();
+        var tx = new FakeTransactionManager();
+        var currentUser = new FakeCurrentUser { UserId = 1, Roles = [RoleNames.Admin] };
+        var govRepo = new InMemoryAdminGovRepo();
+        govRepo.Spikes[(AuditActions.LoginFailed, AuditResults.Failure)] = [new AuditSpikeCandidate(22, null, 7)];
+        govRepo.Spikes[(AuditActions.DocumentDownloaded, AuditResults.Success)] = [new AuditSpikeCandidate(33, null, 25)];
+        govRepo.AuditRows.Add(new AdminAuditLogRow(100, 22, "Bob", "bob@test.dev", clock.UtcNow, AuditActions.LoginFailed, "User", 22, AuditResults.Failure, "1.2.3.4"));
+
+        var handovers = new FakeHandoverRequestRepository(() => tx.SaveChangesCallCount);
+        var statsRepo = new InMemoryAdminHandoverRepo(handovers);
+        var sigSvc = new MockSignatureService(clock);
+        var audit = new FakeAuditService();
+
+        var sut = new AdminGovernanceService(
+            govRepo,
+            statsRepo,
+            sigSvc,
+            audit,
+            tx,
+            currentUser,
+            clock,
+            Options.Create(new EncryptionOptions { CurrentKekVersion = 1 }),
+            Options.Create(HandoverTestOptions.DefaultPol),
+            Options.Create(HandoverTestOptions.DefaultHandover));
+
+        Assert.Equal(5, sut.GetRbacMatrix().Count);
+
+        var updatedEnc = await sut.UpdateEncryptionPolicyAsync(new EncryptionPolicyDto(2, 60, true));
+        Assert.Equal(2, updatedEnc.ActiveKekVersion);
+        Assert.Equal(2, (await sut.GetEncryptionPolicyAsync()).ActiveKekVersion);
+
+        var raised = await sut.RunSecurityAlertScanAsync();
+        Assert.Equal(2, raised);
+        Assert.Equal(0, await sut.RunSecurityAlertScanAsync()); // idempotent while open
+
+        var alert = Assert.Single(govRepo.Alerts, a => a.RuleCode == "BRUTE_FORCE_LOGIN");
+        var resolved = await sut.ResolveSecurityAlertAsync(alert.AlertId, new ResolveSecurityAlertRequest("Password reset verified."));
+        Assert.Equal("Resolved", resolved.Status);
+
+        var check = await sut.CheckIntegrationAsync("digital-signature");
+        Assert.True(check.Healthy);
+        Assert.Equal("DigitalVault.MockSignatureProvider", check.Provider);
+
+        var auditSvc = new AdminAuditService(govRepo);
+        var logs = await auditSvc.ListAuditLogsAsync(22, null, null, null, null, null, null, 1, 20);
+        Assert.Single(logs.Items);
+        Assert.Equal(100, (await auditSvc.GetAuditLogAsync(100)).LogId);
+    }
+
+    private sealed class RecordingRealtimeNotifier : IHandoverRealtimeNotifier
+    {
+        public List<string> Statuses { get; } = [];
+        public Task NotifyMessageReceivedAsync(int caseId, ConversationMessageDto message, CancellationToken ct = default) => Task.CompletedTask;
+        public Task NotifyMessagesReadAsync(int caseId, int readerId, int markedCount, DateTime readAt, CancellationToken ct = default) => Task.CompletedTask;
+        public Task NotifyCaseStatusChangedAsync(int caseId, string status, Guid version, CancellationToken ct = default)
+        {
+            Statuses.Add(status);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class StubTokenService : ITokenService
+    {
+        public AccessTokenResult CreateAccessToken(int userId, string email, Guid securityStamp, IEnumerable<string> roles, Guid sessionId, DateTime now)
+            => new("access", now.AddMinutes(15));
+        public RefreshTokenMaterial CreateRefreshToken(DateTime now)
+            => new("raw", "hash", now.AddDays(7));
+        public string HashRefreshToken(string rawToken) => "hash";
+    }
+
+    private sealed class InMemoryAdminUserRepo : IAdminUserRepository
+    {
+        public List<User> Users { get; } = [];
+        public Dictionary<string, Role> Roles { get; } = new(StringComparer.OrdinalIgnoreCase)
+        {
+            [RoleNames.Admin] = new() { RoleId = 1, RoleName = RoleNames.Admin },
+            [RoleNames.Owner] = new() { RoleId = 2, RoleName = RoleNames.Owner },
+            [RoleNames.Executor] = new() { RoleId = 3, RoleName = RoleNames.Executor },
+            [RoleNames.Beneficiary] = new() { RoleId = 4, RoleName = RoleNames.Beneficiary },
+            [RoleNames.LegalVerifier] = new() { RoleId = 5, RoleName = RoleNames.LegalVerifier },
+        };
+        private int _nextId = 10;
+
+        public User SeedUser(int id, string email, string roleName)
+        {
+            var u = new User
+            {
+                UserId = id,
+                FullName = email,
+                Email = email,
+                Status = UserStatus.Active,
+                SecurityStamp = Guid.NewGuid(),
+            };
+            u.Roles.Add(Roles[roleName]);
+            Users.Add(u);
+            return u;
+        }
+
+        public Task<PagedRows<AdminUserRow>> ListUsersAsync(string? role, UserStatus? status, string? search, int page, int pageSize, CancellationToken ct = default)
+        {
+            var q = Users.AsEnumerable();
+            if (!string.IsNullOrEmpty(role)) q = q.Where(u => u.Roles.Any(r => r.RoleName == role));
+            if (status.HasValue) q = q.Where(u => u.Status == status.Value);
+            var list = q.Select(ToRow).ToList();
+            return Task.FromResult(new PagedRows<AdminUserRow>(list.Skip((page - 1) * pageSize).Take(pageSize).ToList(), list.Count));
+        }
+
+        public Task<AdminUserRow?> GetUserDetailAsync(int userId, CancellationToken ct = default)
+            => Task.FromResult(Users.Where(u => u.UserId == userId).Select(ToRow).FirstOrDefault());
+
+        public Task<User?> GetUserForAdminUpdateAsync(int userId, CancellationToken ct = default)
+            => Task.FromResult(Users.FirstOrDefault(u => u.UserId == userId));
+
+        public Task<IReadOnlyList<Role>> GetRolesByNamesAsync(IReadOnlyCollection<string> roleNames, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<Role>>(Roles.Values.Where(r => roleNames.Contains(r.RoleName)).ToList());
+
+        public void AddUser(User user)
+        {
+            if (user.UserId == 0) user.UserId = _nextId++;
+            Users.Add(user);
+        }
+
+        public void AddProfessionalProfile(ProfessionalProfile profile) { }
+
+        private static AdminUserRow ToRow(User u) => new(
+            u.UserId, u.FullName, u.Email, u.Phone, u.Status, u.CreatedAt, u.UpdatedAt,
+            u.Roles.Select(r => r.RoleName).ToList(), u.Authentication is not null, false, u.ProfessionalProfile);
+    }
+
+    private sealed class InMemoryBasicUserRepo : IUserRepository
+    {
+        private readonly InMemoryAdminUserRepo _inner;
+        public InMemoryBasicUserRepo(InMemoryAdminUserRepo inner) => _inner = inner;
+        public Task<bool> EmailExistsAsync(string normalizedEmail, CancellationToken ct = default)
+            => Task.FromResult(_inner.Users.Any(u => string.Equals(u.Email, normalizedEmail, StringComparison.OrdinalIgnoreCase)));
+        public Task<User?> GetByEmailAsync(string normalizedEmail, CancellationToken ct = default) => Task.FromResult<User?>(null);
+        public Task<User?> GetByEmailForLoginAsync(string normalizedEmail, CancellationToken ct = default) => Task.FromResult<User?>(null);
+        public Task<User?> GetByEmailWithRolesAsync(string normalizedEmail, CancellationToken ct = default) => Task.FromResult<User?>(null);
+        public Task<User?> GetByIdWithRolesAsync(int userId, CancellationToken ct = default) => Task.FromResult(_inner.Users.FirstOrDefault(u => u.UserId == userId));
+        public Task<UserCredentials?> GetCredentialsByEmailAsync(string normalizedEmail, CancellationToken ct = default) => Task.FromResult<UserCredentials?>(null);
+        public Task<UserAuthSnapshot?> GetAuthSnapshotAsync(int userId, Guid sessionId, DateTime now, CancellationToken ct = default) => Task.FromResult<UserAuthSnapshot?>(null);
+        public Task<bool> HasEnabledTwoFactorAsync(int userId, CancellationToken ct = default) => Task.FromResult(false);
+        public Task<UserCredentials?> GetCredentialsByIdAsync(int userId, CancellationToken ct = default) => Task.FromResult<UserCredentials?>(null);
+        public Task<User?> GetByIdForUpdateAsync(int userId, CancellationToken ct = default) => _inner.GetUserForAdminUpdateAsync(userId, ct);
+        public void RemoveAuthentication(Authentication authentication) { }
+        public Task<Role?> GetRoleByNameAsync(string roleName, CancellationToken ct = default)
+            => Task.FromResult(_inner.Roles.TryGetValue(roleName, out var r) ? r : null);
+        public void Add(User user) => _inner.AddUser(user);
+    }
+
+    private sealed class InMemoryRefreshTokenRepo : IRefreshTokenRepository
+    {
+        public List<RefreshToken> Tokens { get; } = [];
+        public void Add(RefreshToken token) => Tokens.Add(token);
+        public Task<RefreshToken?> GetByHashAsync(string tokenHash, CancellationToken ct = default) => Task.FromResult<RefreshToken?>(null);
+        public Task<List<RefreshToken>> GetUnrevokedInFamilyAsync(Guid familyId, CancellationToken ct = default) => Task.FromResult(new List<RefreshToken>());
+        public Task<List<RefreshToken>> GetUnrevokedInFamilyForUserAsync(Guid familyId, int userId, CancellationToken ct = default) => Task.FromResult(new List<RefreshToken>());
+        public Task<List<RefreshToken>> GetUnrevokedByUserAsync(int userId, CancellationToken ct = default)
+            => Task.FromResult(Tokens.Where(t => t.UserId == userId && t.RevokedAt == null).ToList());
+        public Task<IReadOnlyList<SessionRecord>> GetActiveSessionsAsync(int userId, DateTime now, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<SessionRecord>>([]);
+    }
+
+    private sealed class InMemoryAdminHandoverRepo : IAdminHandoverRepository
+    {
+        private readonly FakeHandoverRequestRepository _inner;
+        public InMemoryAdminHandoverRepo(FakeHandoverRequestRepository inner) => _inner = inner;
+        public Task<PagedRows<HandoverRequest>> ListCasesAsync(HandoverRequestStatus? status, int page, int pageSize, CancellationToken ct = default)
+        {
+            var q = status.HasValue ? _inner.Requests.Where(r => r.Status == status.Value).ToList() : _inner.Requests.ToList();
+            return Task.FromResult(new PagedRows<HandoverRequest>(q, q.Count));
+        }
+        public Task<HandoverRequest?> GetCaseDetailAsync(int requestId, CancellationToken ct = default)
+            => Task.FromResult(_inner.Requests.FirstOrDefault(r => r.RequestId == requestId));
+        public Task<HandoverRequest?> GetCaseForInterventionAsync(int requestId, CancellationToken ct = default)
+            => Task.FromResult(_inner.Requests.FirstOrDefault(r => r.RequestId == requestId));
+        public Task<AdminStatsSnapshot> GetStatsAsync(CancellationToken ct = default)
+            => Task.FromResult(new AdminStatsSnapshot(0, 0, 0, 0, 0, 0, 0, 0, _inner.Requests.Count, 0, 0, 0, 0));
+    }
+
+    private sealed class InMemoryAdminGovRepo : IAdminGovernanceRepository
+    {
+        public List<SystemSetting> Settings { get; } = [];
+        public List<SecurityAlert> Alerts { get; } = [];
+        public List<IntegrationSetting> Integrations { get; } = [];
+        public List<AdminAuditLogRow> AuditRows { get; } = [];
+        public Dictionary<(string Action, string? Result), IReadOnlyList<AuditSpikeCandidate>> Spikes { get; } = [];
+        private long _nextAlertId = 1;
+
+        public Task<IReadOnlyList<SystemSetting>> ListSettingsAsync(CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<SystemSetting>>(Settings.ToList());
+        public Task<SystemSetting?> GetSettingAsync(string key, CancellationToken ct = default)
+            => Task.FromResult(Settings.FirstOrDefault(s => s.Key == key));
+        public void AddSetting(SystemSetting setting) => Settings.Add(setting);
+        public Task<PagedRows<SecurityAlert>> ListAlertsAsync(SecurityAlertSeverity? severity, SecurityAlertStatus? status, int page, int pageSize, CancellationToken ct = default)
+            => Task.FromResult(new PagedRows<SecurityAlert>(Alerts.ToList(), Alerts.Count));
+        public Task<SecurityAlert?> GetAlertByIdAsync(long alertId, CancellationToken ct = default)
+            => Task.FromResult(Alerts.FirstOrDefault(a => a.AlertId == alertId));
+        public Task<bool> HasOpenAlertAsync(string ruleCode, int? userId, int? vaultId, CancellationToken ct = default)
+            => Task.FromResult(Alerts.Any(a => a.RuleCode == ruleCode && a.Status == SecurityAlertStatus.Open && a.UserId == userId && a.VaultId == vaultId));
+        public void AddAlert(SecurityAlert alert)
+        {
+            if (alert.AlertId == 0) alert.AlertId = _nextAlertId++;
+            Alerts.Add(alert);
+        }
+        public Task<IReadOnlyList<AuditSpikeCandidate>> GetAuditSpikesByUserAsync(IReadOnlyCollection<string> actions, string? requiredResult, DateTime sinceUtc, int minCount, CancellationToken ct = default)
+        {
+            var matched = new List<AuditSpikeCandidate>();
+            foreach (var action in actions)
+            {
+                if (Spikes.TryGetValue((action, requiredResult), out var list))
+                {
+                    matched.AddRange(list);
+                }
+            }
+            return Task.FromResult<IReadOnlyList<AuditSpikeCandidate>>(matched);
+        }
+        public Task<IReadOnlyList<IntegrationSetting>> ListIntegrationsAsync(CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<IntegrationSetting>>(Integrations.ToList());
+        public Task<IntegrationSetting?> GetIntegrationAsync(string code, CancellationToken ct = default)
+            => Task.FromResult(Integrations.FirstOrDefault(i => i.Code == code));
+        public void AddIntegration(IntegrationSetting integration) => Integrations.Add(integration);
+        public Task<PagedRows<AdminAuditLogRow>> ListAuditLogsAsync(int? actorUserId, string? action, string? entityType, int? entityId, string? outcome, DateTime? fromUtc, DateTime? toUtc, int page, int pageSize, CancellationToken ct = default)
+        {
+            var q = AuditRows.Where(r => !actorUserId.HasValue || r.UserId == actorUserId.Value).ToList();
+            return Task.FromResult(new PagedRows<AdminAuditLogRow>(q, q.Count));
+        }
+        public Task<AdminAuditLogRow?> GetAuditLogByIdAsync(long logId, CancellationToken ct = default)
+            => Task.FromResult(AuditRows.FirstOrDefault(r => r.LogId == logId));
+    }
+}
