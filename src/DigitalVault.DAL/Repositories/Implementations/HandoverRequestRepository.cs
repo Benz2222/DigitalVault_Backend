@@ -164,7 +164,7 @@ internal sealed class HandoverRequestRepository : IHandoverRequestRepository
             .ToListAsync(ct);
 
     public Task<HandoverDocument?> GetDocumentForRequestAsync(int requestId, int documentId, CancellationToken ct = default)
-        => _context.HandoverDocuments.AsNoTracking()
+        => _context.HandoverDocuments
             .FirstOrDefaultAsync(d => d.RequestId == requestId && d.HandoverDocumentId == documentId, ct);
 
     public Task<List<HandoverRequest>> GetExpiredPendingExecutorAsync(DateTime now, int batchSize, CancellationToken ct = default)

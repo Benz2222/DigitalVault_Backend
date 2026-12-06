@@ -28,6 +28,7 @@ public sealed class OwnerHaltService : IOwnerHaltService
     private readonly ICurrentUser _currentUser;
     private readonly IClock _clock;
     private readonly OtpOptions _otpOptions;
+    private readonly IHandoverRealtimeNotifier _realtime;
 
     public OwnerHaltService(
         IHandoverRequestRepository handoverRequests,
@@ -42,7 +43,8 @@ public sealed class OwnerHaltService : IOwnerHaltService
         IEmailDispatcher emailDispatcher,
         ICurrentUser currentUser,
         IClock clock,
-        IOptions<OtpOptions> otpOptions)
+        IOptions<OtpOptions> otpOptions,
+        IHandoverRealtimeNotifier? realtime = null)
     {
         _handoverRequests = handoverRequests;
         _legalVerifications = legalVerifications;
@@ -57,6 +59,7 @@ public sealed class OwnerHaltService : IOwnerHaltService
         _currentUser = currentUser;
         _clock = clock;
         _otpOptions = otpOptions.Value;
+        _realtime = realtime ?? NullHandoverRealtimeNotifier.Instance;
     }
 
     public async Task<RequestStepUpResponse> RequestHaltStepUpAsync(CancellationToken ct = default)
@@ -112,7 +115,7 @@ public sealed class OwnerHaltService : IOwnerHaltService
 
             if (!await _otp.VerifyAsync(actorId, OtpPurpose.OwnerHaltStepUp, request.OtpCode.Trim(), now, token))
             {
-                return (OtpOk: false, Result: (HaltCaseResultDto?)null, Emails: new List<EmailMessage>());
+                return (OtpOk: false, Result: (HaltCaseResultDto?)null, Version: Guid.Empty, Emails: new List<EmailMessage>());
             }
 
             var fromStatus = handover.Status;
@@ -199,7 +202,7 @@ public sealed class OwnerHaltService : IOwnerHaltService
                 now,
                 reason ?? string.Empty);
 
-            return (OtpOk: true, Result: (HaltCaseResultDto?)dto, Emails: emails);
+            return (OtpOk: true, Result: (HaltCaseResultDto?)dto, Version: handover.ConcurrencyStamp, Emails: emails);
         }, IsolationLevel.Serializable, ct));
 
         if (!outcome.OtpOk)
@@ -212,7 +215,13 @@ public sealed class OwnerHaltService : IOwnerHaltService
             _emailDispatcher.Enqueue(email);
         }
 
-        return outcome.Result!;
+        await _realtime.NotifyCaseStatusChangedAsync(
+            outcome.Result!.CaseId,
+            outcome.Result.Status,
+            outcome.Version,
+            ct);
+
+        return outcome.Result;
     }
 
     private int RequireUserId()

@@ -62,4 +62,9 @@ internal static class Mails
         "A Google account was linked to your DigitalVault account",
         "A Google account with this email address was just linked to your DigitalVault account, so you can now sign in with Google. " +
         "If this was not you, reset your password immediately and contact support.");
+
+    public static EmailMessage AdminAccountCreated(string to, string roleName, string setupCode) => new(to,
+        "Your DigitalVault account has been created",
+        $"An administrator created your DigitalVault account with the {roleName} role. " +
+        $"Use the reset-password endpoint with code {setupCode} to set your password. It expires in a few minutes.");
 }

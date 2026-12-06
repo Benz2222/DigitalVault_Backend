@@ -52,7 +52,13 @@ public static class ExecutorEligibilityRules
             return EligibilityEvaluation.Ineligible(NotEligibleCode, "This executor previously declined, was revoked, or was replaced for this vault.");
         }
 
-        if (candidate.OpenAssignmentCount >= maxActiveCases)
+        if (!candidate.IsAcceptingCases)
+        {
+            return EligibilityEvaluation.Ineligible(NotEligibleCode, "The selected executor is not accepting new cases.");
+        }
+
+        var capacity = candidate.ProfileMaxActiveCases ?? maxActiveCases;
+        if (candidate.OpenAssignmentCount >= capacity)
         {
             return EligibilityEvaluation.Ineligible(NotEligibleCode, "The selected executor has reached the maximum number of active cases.");
         }

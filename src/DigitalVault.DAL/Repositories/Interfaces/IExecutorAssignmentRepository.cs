@@ -14,7 +14,9 @@ public sealed record ExecutorCandidateSnapshot(
     bool IsVaultBeneficiary,
     int OpenAssignmentCount,
     bool HasEndedAssignmentOnVault,
-    bool HasOpenAssignmentOnVault);
+    bool HasOpenAssignmentOnVault,
+    bool IsAcceptingCases = true,
+    int? ProfileMaxActiveCases = null);
 
 public sealed record EligibleExecutorRow(int UserId, string FullName);
 

@@ -1,5 +1,6 @@
 using DigitalVault.BLL.Common;
 using DigitalVault.BLL.DTOs.Handover;
+using DigitalVault.BLL.DTOs.Legal;
 using DigitalVault.DAL.Entities;
 using DigitalVault.DAL.Enums;
 
@@ -44,7 +45,21 @@ internal static class HandoverMapping
     }
 
     public static HandoverDocumentDto ToDto(this HandoverDocument document)
-        => new(
+    {
+        VerifySignatureResultDto? lastVerification = document.LastVerifiedAt is DateTime verifiedAt
+            && document.LastVerifiedValid is bool valid
+            && document.LastVerifiedSigner is not null
+            && document.LastVerifiedAlgorithm is not null
+            && document.LastVerifiedProvider is not null
+                ? new VerifySignatureResultDto(
+                    valid,
+                    document.LastVerifiedSigner,
+                    document.LastVerifiedAlgorithm,
+                    verifiedAt,
+                    document.LastVerifiedProvider)
+                : null;
+
+        return new(
             document.HandoverDocumentId,
             document.RequestId,
             document.DocumentType.ToString(),
@@ -55,7 +70,9 @@ internal static class HandoverMapping
             document.SizeBytes,
             document.ReviewRound,
             document.UploadedBy,
-            document.CreatedAt);
+            document.CreatedAt,
+            lastVerification);
+    }
 
     public static HandoverReviewSummaryDto ToSummaryDto(this LegalVerification verification)
         => new(
