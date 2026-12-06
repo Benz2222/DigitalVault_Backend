@@ -37,7 +37,13 @@ public static class LegalVerifierEligibilityRules
                 "A user who is owner, beneficiary, or executor of the vault cannot verify its handover.");
         }
 
-        if (candidate.PendingVerificationCount >= maxActiveCases)
+        if (!candidate.IsAcceptingCases)
+        {
+            return EligibilityEvaluation.Ineligible(NotEligibleCode, "The selected legal verifier is not accepting new cases.");
+        }
+
+        var capacity = candidate.ProfileMaxActiveCases ?? maxActiveCases;
+        if (candidate.PendingVerificationCount >= capacity)
         {
             return EligibilityEvaluation.Ineligible(
                 NotEligibleCode,

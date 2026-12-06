@@ -11,6 +11,7 @@ using DigitalVault.BLL.Interfaces;
 using DigitalVault.BLL.Mapping;
 using DigitalVault.BLL.Rules;
 using DigitalVault.BLL.Services.Auth;
+using DigitalVault.BLL.Services.Handover;
 using DigitalVault.BLL.Workflow;
 using DigitalVault.DAL.Entities;
 using DigitalVault.DAL.Enums;
@@ -44,6 +45,7 @@ public sealed class LegalReviewService : ILegalReviewService
     private readonly ICurrentUser _currentUser;
     private readonly IClock _clock;
     private readonly HandoverOptions _handoverOptions;
+    private readonly IHandoverRealtimeNotifier _realtime;
 
     public LegalReviewService(
         IHandoverRequestRepository handoverRequests,
@@ -60,7 +62,8 @@ public sealed class LegalReviewService : ILegalReviewService
         IEmailDispatcher emailDispatcher,
         ICurrentUser currentUser,
         IClock clock,
-        IOptions<HandoverOptions> handoverOptions)
+        IOptions<HandoverOptions> handoverOptions,
+        IHandoverRealtimeNotifier? realtime = null)
     {
         _handoverRequests = handoverRequests;
         _legalVerifications = legalVerifications;
@@ -77,6 +80,7 @@ public sealed class LegalReviewService : ILegalReviewService
         _currentUser = currentUser;
         _clock = clock;
         _handoverOptions = handoverOptions.Value;
+        _realtime = realtime ?? NullHandoverRealtimeNotifier.Instance;
     }
 
     public async Task<PagedResult<LegalCaseSummaryDto>> GetAssignedCasesAsync(
@@ -168,16 +172,27 @@ public sealed class LegalReviewService : ILegalReviewService
             doc.DocumentType.ToString(),
             ct);
 
-        await _tx.ExecuteAsync(_ =>
+        await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
         {
+            var trackedDoc = await _handoverRequests.GetDocumentForRequestAsync(caseId, documentId, token)
+                ?? throw new NotFoundException("The requested handover document was not found.");
+
+            trackedDoc.LastVerifiedValid = result.Valid;
+            trackedDoc.LastVerifiedSigner = TextUtil.TruncateOrNull(result.Signer, 200);
+            trackedDoc.LastVerifiedAlgorithm = TextUtil.TruncateOrNull(result.Algorithm, 50);
+            trackedDoc.LastVerifiedAt = result.VerifiedAt;
+            trackedDoc.LastVerifiedProvider = TextUtil.TruncateOrNull(result.Provider, 100);
+
             _audit.Record(
                 LegalDocumentSignatureVerifiedAction,
                 actorId,
                 AuditResults.Success,
                 "HandoverDocument",
-                doc.HandoverDocumentId);
-            return Task.CompletedTask;
-        }, IsolationLevel.ReadCommitted, ct);
+                trackedDoc.HandoverDocumentId);
+
+            await _tx.SaveChangesAsync(token);
+            return true;
+        }, IsolationLevel.ReadCommitted, ct));
 
         return result;
     }
@@ -255,27 +270,8 @@ public sealed class LegalReviewService : ILegalReviewService
             _audit.Record(AuditActions.LegalSigned, actorId, AuditResults.Success, "DigitalSignature", signature.SignatureId);
 
             var emails = new List<EmailMessage>();
-            var grantsCreated = 0;
-
-            if (_handoverOptions.CoolingOffHours <= 0)
-            {
-                grantsCreated = await HandoverReleaseHelper.ReleaseGrantsInTransactionAsync(
-                    _handoverRequests,
-                    _notifications,
-                    _audit,
-                    handover,
-                    activeAllocations,
-                    now,
-                    "Beneficiary access grants released upon legal approval.",
-                    emails,
-                    token);
-
-                await _tx.SaveChangesAsync(token);
-            }
-            else
-            {
-                AddApprovedCoolingOffNotifications(handover, emails);
-            }
+            const int grantsCreated = 0;
+            AddApprovedNotifications(handover, emails);
 
             var dto = new LegalDecisionResultDto(
                 CaseId: handover.RequestId,
@@ -302,6 +298,7 @@ public sealed class LegalReviewService : ILegalReviewService
         }
 
         EnqueueEmails(outcome.Emails);
+        await NotifyStatusChangedAsync(outcome.Result!, ct);
         return outcome.Result!;
     }
 
@@ -414,6 +411,7 @@ public sealed class LegalReviewService : ILegalReviewService
         }
 
         EnqueueEmails(outcome.Emails);
+        await NotifyStatusChangedAsync(outcome.Result!, ct);
         return outcome.Result!;
     }
 
@@ -513,6 +511,7 @@ public sealed class LegalReviewService : ILegalReviewService
         }
 
         EnqueueEmails(outcome.Emails);
+        await NotifyStatusChangedAsync(outcome.Result!, ct);
         return outcome.Result!;
     }
 
@@ -629,9 +628,11 @@ public sealed class LegalReviewService : ILegalReviewService
         return (doc, plainBytes);
     }
 
-    private void AddApprovedCoolingOffNotifications(HandoverRequest handover, List<EmailMessage> emails)
+    private void AddApprovedNotifications(HandoverRequest handover, List<EmailMessage> emails)
     {
-        var msg = $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been legally approved and is awaiting cooling-off release.";
+        var msg = _handoverOptions.CoolingOffHours > 0
+            ? $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been legally approved and may be released by the executor after the cooling-off period."
+            : $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been legally approved and is ready for executor release.";
         if (handover.ExecutorId.HasValue)
         {
             _notifications.AddInApp(
@@ -733,4 +734,7 @@ public sealed class LegalReviewService : ILegalReviewService
             _emailDispatcher.Enqueue(email);
         }
     }
+
+    private Task NotifyStatusChangedAsync(LegalDecisionResultDto result, CancellationToken ct)
+        => _realtime.NotifyCaseStatusChangedAsync(result.CaseId, result.CaseStatus, result.Version, ct);
 }

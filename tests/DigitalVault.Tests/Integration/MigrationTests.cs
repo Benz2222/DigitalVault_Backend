@@ -32,12 +32,13 @@ public sealed class MigrationTests : IAsyncLifetime
 
         Assert.Empty(await ctx.Database.GetPendingMigrationsAsync());
         var applied = (await ctx.Database.GetAppliedMigrationsAsync()).ToList();
-        Assert.Equal(5, applied.Count);
+        Assert.Equal(6, applied.Count);
         Assert.Contains("InitialCreate", applied[0]);
         Assert.Contains("AddAuthOtpAndSecurityStamp", applied[1]);
         Assert.Contains("AddTwoFactorSessionsAndExternalLogins", applied[2]);
         Assert.Contains("AddStoredFiles", applied[3]);
         Assert.Contains("AddExecutorLegalHandoverSchema", applied[4]);
+        Assert.Contains("AddAdminAndDocSignatureSchema", applied[5]);
         Assert.False(ctx.Database.HasPendingModelChanges(), "The model differs from the last migration snapshot: add a migration.");
 
         var roles = await ctx.Roles.AsNoTracking().OrderBy(r => r.RoleId).Select(r => r.RoleName).ToListAsync();

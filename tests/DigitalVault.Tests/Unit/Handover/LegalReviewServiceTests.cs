@@ -254,7 +254,7 @@ public sealed class LegalReviewServiceTests
     }
 
     [Fact]
-    public async Task ApproveAsync_HappyPath_SignsEcdsaP256_ReleasesVaultAndCreatesGrantsInSameTransaction()
+    public async Task ApproveAsync_HappyPath_SignsEcdsaP256_AndStopsAtApprovedWithoutReleasing()
     {
         var (sut, handovers, verifications, vaults, assignments, notifRepo, audit, tx, emails, _, clock, storage, encryption, signingKeys) =
             CreateSut(verifierUserId: 101, coolingOffHours: 0);
@@ -262,12 +262,12 @@ public sealed class LegalReviewServiceTests
         var (vault, req, verification, _, cert) = SeedPendingLegalCase(
             vaults, handovers, verifications, assignments, storage, encryption, clock.UtcNow);
 
-        var releaseStampApplied = false;
+        var approveStampApplied = false;
         tx.OnSaveChanges = () =>
         {
-            if (!releaseStampApplied && req.Status == HandoverRequestStatus.In_Progress)
+            if (!approveStampApplied && req.Status == HandoverRequestStatus.Approved)
             {
-                releaseStampApplied = true;
+                approveStampApplied = true;
                 req.ConcurrencyStamp = Guid.NewGuid();
             }
         };
@@ -275,10 +275,10 @@ public sealed class LegalReviewServiceTests
         var result = await sut.ApproveAsync(req.RequestId, new ApproveCaseRequest("Verified and approved", req.ConcurrencyStamp.ToString()));
 
         Assert.Equal("Approved", result.VerificationStatus);
-        Assert.Equal("In_Progress", result.CaseStatus);
-        Assert.Equal("Released", result.VaultStatus);
-        Assert.Equal(3, result.GrantsCreated);
-        Assert.Equal(clock.UtcNow, result.ReleasedAt);
+        Assert.Equal("Approved", result.CaseStatus);
+        Assert.Equal("UnderHandover", result.VaultStatus);
+        Assert.Equal(0, result.GrantsCreated);
+        Assert.Null(result.ReleasedAt);
         Assert.Equal(req.ConcurrencyStamp, result.Version);
         Assert.NotNull(result.Signature);
 
@@ -290,32 +290,25 @@ public sealed class LegalReviewServiceTests
             result.Signature.SignatureData,
             result.Signature.SignedContentHash));
 
-        // Verify state & grants
-        Assert.Equal(HandoverRequestStatus.In_Progress, req.Status);
-        Assert.Equal(VaultStatus.Released, vault.Status);
+        // Legal approval stops at Approved; Executor must invoke release explicitly.
+        Assert.Equal(HandoverRequestStatus.Approved, req.Status);
+        Assert.Equal(VaultStatus.UnderHandover, vault.Status);
         Assert.Equal(LegalVerificationStatus.Approved, verification.Status);
-        Assert.Equal(3, handovers.Cases.Count);
-        Assert.All(handovers.Cases, c =>
-        {
-            Assert.Equal(HandoverCaseStatus.In_Progress, c.Status);
-            Assert.Equal(clock.UtcNow, c.GrantedAt);
-        });
+        Assert.Empty(handovers.Cases);
 
-        // Verify 2 status history rows (Approved + Released)
-        Assert.Equal(2, handovers.Histories.Count);
-        Assert.Equal(HandoverRequestStatus.Approved, handovers.Histories[0].ToStatus);
-        Assert.Equal(HandoverRequestStatus.In_Progress, handovers.Histories[1].ToStatus);
+        // Verify 1 status history row (Approved only)
+        var history = Assert.Single(handovers.Histories);
+        Assert.Equal(HandoverRequestStatus.Approved, history.ToStatus);
 
-        // Verify audit entries
+        // Verify audit entries (LegalApproved + LegalSigned only, not HandoverReleased)
         Assert.Contains(audit.Entries, e => e.Action == AuditActions.LegalApproved && e.Result == AuditResults.Success);
         Assert.Contains(audit.Entries, e => e.Action == AuditActions.LegalSigned && e.Result == AuditResults.Success);
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.HandoverReleased && e.Result == AuditResults.Success);
+        Assert.DoesNotContain(audit.Entries, e => e.Action == AuditActions.HandoverReleased);
 
-        // Verify distinct beneficiary notifications (2 beneficiaries despite 3 allocations) + executor + owner = 4 in-app & 4 emails
-        Assert.Equal(4, notifRepo.Items.Count);
-        Assert.Single(notifRepo.Items, n => n.UserId == 31 && n.Type == "InheritanceGranted");
-        Assert.Single(notifRepo.Items, n => n.UserId == 32 && n.Type == "InheritanceGranted");
-        Assert.Equal(4, emails.Enqueued.Count);
+        // Notify Executor + Owner (2 in-app & 2 emails); Beneficiaries are NOT notified until Executor release
+        Assert.Equal(2, notifRepo.Items.Count);
+        Assert.DoesNotContain(notifRepo.Items, n => n.Type == "InheritanceGranted");
+        Assert.Equal(2, emails.Enqueued.Count);
         Assert.Contains(System.Data.IsolationLevel.Serializable, tx.IsolationLevels);
         _ = cert;
     }
@@ -516,7 +509,7 @@ public sealed class LegalReviewServiceTests
     }
 
     [Fact]
-    public async Task VerifyDocumentSignatureAndDownload_DecryptsAndReturnsExpectedOutput()
+    public async Task VerifyDocumentSignatureAndDownload_DecryptsPersistsAndReturnsLastSignatureVerification()
     {
         var (sut, handovers, verifications, vaults, assignments, _, audit, _, _, _, clock, storage, encryption, _) =
             CreateSut(verifierUserId: 101);
@@ -524,9 +517,22 @@ public sealed class LegalReviewServiceTests
         var (_, req, _, _, cert) = SeedPendingLegalCase(
             vaults, handovers, verifications, assignments, storage, encryption, clock.UtcNow);
 
+        var detailBefore = await sut.GetCaseDetailAsync(req.RequestId);
+        Assert.Null(Assert.Single(detailBefore.Documents).LastSignatureVerification);
+        var listBefore = await sut.GetDocumentsAsync(req.RequestId);
+        Assert.Null(Assert.Single(listBefore).LastSignatureVerification);
+
         var verifyResult = await sut.VerifyDocumentSignatureAsync(req.RequestId, cert.HandoverDocumentId);
         Assert.True(verifyResult.Valid);
         Assert.Equal(MockSignatureService.ProviderName, verifyResult.Provider);
+
+        var detailAfter = await sut.GetCaseDetailAsync(req.RequestId);
+        var docFromDetail = Assert.Single(detailAfter.Documents);
+        Assert.Equal(verifyResult, docFromDetail.LastSignatureVerification);
+
+        var listAfter = await sut.GetDocumentsAsync(req.RequestId);
+        var docFromList = Assert.Single(listAfter);
+        Assert.Equal(verifyResult, docFromList.LastSignatureVerification);
 
         var download = await sut.DownloadDocumentAsync(req.RequestId, cert.HandoverDocumentId);
         Assert.Equal("death-cert.pdf", download.FileName);
@@ -559,7 +565,7 @@ public sealed class LegalReviewServiceTests
         var item = Assert.Single(history.Items);
         Assert.Equal(req.RequestId, item.CaseId);
         Assert.Equal("Approved", item.Decision);
-        Assert.Equal("In_Progress", item.CaseStatus);
+        Assert.Equal("Approved", item.CaseStatus);
         Assert.NotNull(item.Signature);
 
         var rejectedHistory = await sut.GetHistoryAsync("Rejected", 1, 20);

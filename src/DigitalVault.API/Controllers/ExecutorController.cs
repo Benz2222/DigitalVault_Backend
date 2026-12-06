@@ -1,6 +1,4 @@
-using System.Text.Json;
 using DigitalVault.API.Authorization;
-using DigitalVault.API.Filters;
 using DigitalVault.API.Models;
 using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.DTOs.Executor;
@@ -133,72 +131,15 @@ public sealed class ExecutorController : ControllerBase
         CancellationToken ct)
         => Ok(await _handover.SubmitForLegalReviewAsync(caseId, request ?? new SubmitHandoverRequest(null), ct));
 
-    [HttpPost("cases/{caseId:int}/complete")]
-    [EnableRateLimiting("upload")]
-    [RequestSizeLimit(MaxUploadRequestBytes)]
-    public async Task<ActionResult<HandoverCaseSummaryDto>> CompleteCase(int caseId, CancellationToken ct)
-    {
-        if (Request.HasFormContentType)
-        {
-            IFormCollection formCollection;
-            try
-            {
-                formCollection = await Request.ReadFormAsync(ct);
-            }
-            catch (InvalidDataException)
-            {
-                throw new ValidationException(
-                    "One or more validation errors occurred.",
-                    new Dictionary<string, string[]> { ["request"] = ["The value is invalid."] });
-            }
-
-            var note = formCollection.TryGetValue("note", out var values) ? values.FirstOrDefault() : null;
-            var file = formCollection.Files.GetFile("file");
-            var form = new CompleteHandoverForm(note, file);
-            await RequestModelValidator.ValidateAsync(HttpContext, form, ct);
-
-            if (form.File is not null)
-            {
-                await using var stream = form.File.OpenReadStream();
-                var report = new UploadHandoverDocumentRequest(
-                    stream,
-                    form.File.FileName,
-                    form.File.ContentType,
-                    form.File.Length,
-                    "CompletionReport");
-                return Ok(await _handover.CompleteCaseAsync(caseId, new CompleteHandoverRequest(form.Note), report, ct));
-            }
-
-            return Ok(await _handover.CompleteCaseAsync(caseId, new CompleteHandoverRequest(form.Note), ct));
-        }
-
-        if (Request.HasJsonContentType())
-        {
-            CompleteHandoverRequest? body = null;
-            if (Request.ContentLength is not 0)
-            {
-                try
-                {
-                    body = await Request.ReadFromJsonAsync<CompleteHandoverRequest>(ct);
-                }
-                catch (JsonException)
-                {
-                    throw new ValidationException(
-                        "One or more validation errors occurred.",
-                        new Dictionary<string, string[]> { ["request"] = ["The value is invalid."] });
-                }
-            }
-
-            body ??= new CompleteHandoverRequest(null);
-            await RequestModelValidator.ValidateAsync(HttpContext, body, ct);
-            return Ok(await _handover.CompleteCaseAsync(caseId, body, ct));
-        }
-
-        if ((Request.ContentLength is null or 0) && string.IsNullOrWhiteSpace(Request.ContentType))
-        {
-            return Ok(await _handover.CompleteCaseAsync(caseId, new CompleteHandoverRequest(null), ct));
-        }
-
-        throw new UnsupportedMediaTypeException("Content-Type must be application/json or multipart/form-data.");
-    }
+    /// <summary>
+    /// Releases beneficiary access grants for a legally approved handover case
+    /// (<c>Approved</c> -&gt; <c>In_Progress</c>, Vault -&gt; <c>Released</c>).
+    /// Enforces cooling-off delay if <c>Handover:CoolingOffHours</c> is greater than zero.
+    /// </summary>
+    [HttpPost("cases/{caseId:int}/release")]
+    public async Task<ActionResult<HandoverCaseSummaryDto>> ReleaseCase(
+        int caseId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ReleaseHandoverRequest? request,
+        CancellationToken ct)
+        => Ok(await _handover.ReleaseCaseAsync(caseId, request ?? new ReleaseHandoverRequest(null), ct));
 }
