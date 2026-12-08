@@ -44,6 +44,10 @@ public sealed record CreateAdminUserRequest(
     string Role,
     CreateAdminUserProfileInput? Profile = null);
 
+public sealed record UpdateAdminUserRequest(
+    string FullName,
+    string Email);
+
 public sealed record UpdateUserRolesRequest(IReadOnlyList<string> Roles);
 
 public sealed record LockUserRequest(string Reason);
