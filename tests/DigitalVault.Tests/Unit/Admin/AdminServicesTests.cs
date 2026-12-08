@@ -85,6 +85,61 @@ public sealed class AdminServicesTests
         var lockEx = await Assert.ThrowsAsync<BusinessRuleException>(() =>
             sut.LockUserAsync(1, new LockUserRequest("Self lock attempt")));
         Assert.Equal("CANNOT_LOCK_SELF", lockEx.Code);
+
+        var deleteEx = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            sut.DeleteUserAsync(1));
+        Assert.Equal("CANNOT_DELETE_SELF", deleteEx.Code);
+    }
+
+    [Fact]
+    public async Task DeleteUserAsync_DisablesUserRevokesTokensDisablesAcceptingCases_AndIsIdempotent()
+    {
+        var clock = new FakeClock();
+        var tx = new FakeTransactionManager();
+        var currentUser = new FakeCurrentUser { UserId = 1, Roles = [RoleNames.Admin] };
+        var usersRepo = new InMemoryAdminUserRepo();
+        var target = usersRepo.SeedUser(2, "exec2@digitalvault.dev", RoleNames.Executor);
+        target.ProfessionalProfile = new ProfessionalProfile
+        {
+            UserId = 2,
+            ProfessionType = ProfessionalType.Executor,
+            MaxActiveCases = 5,
+            IsAcceptingCases = true,
+        };
+        var initialStamp = target.SecurityStamp;
+
+        var authUsers = new InMemoryBasicUserRepo(usersRepo);
+        var refreshRepo = new InMemoryRefreshTokenRepo();
+        refreshRepo.Tokens.Add(new RefreshToken
+        {
+            UserId = 2,
+            TokenHash = "tok-del",
+            FamilyId = Guid.NewGuid(),
+            ExpiresAt = clock.UtcNow.AddDays(5),
+            SecurityStamp = initialStamp,
+        });
+        var otp = new OtpService(new FakeOtpChallengeRepository(() => clock.UtcNow), new FakeRandomProvider(0), Options.Create(HandoverTestOptions.DefaultOtp));
+        var sessions = new SessionIssuer(new StubTokenService(), refreshRepo, currentUser);
+        var audit = new FakeAuditService();
+        var emails = new FakeEmailDispatcher();
+
+        var sut = new AdminUserService(
+            usersRepo, authUsers, otp, sessions, audit, tx, emails, currentUser, clock,
+            Options.Create(HandoverTestOptions.DefaultHandover));
+
+        await sut.DeleteUserAsync(2);
+
+        Assert.Equal(UserStatus.Disabled, target.Status);
+        Assert.NotEqual(initialStamp, target.SecurityStamp);
+        Assert.False(target.ProfessionalProfile.IsAcceptingCases);
+        Assert.All(refreshRepo.Tokens, t => Assert.Equal(RefreshTokenRevokedReason.AdminRevoked, t.RevokedReason));
+        Assert.Single(audit.Entries, e => e.Action == AuditActions.AdminUserDeleted && e.EntityId == 2);
+
+        // Idempotent second call succeeds without writing a duplicate audit log.
+        await sut.DeleteUserAsync(2);
+        Assert.Single(audit.Entries, e => e.Action == AuditActions.AdminUserDeleted && e.EntityId == 2);
+
+        await Assert.ThrowsAsync<NotFoundException>(() => sut.DeleteUserAsync(999));
     }
 
     [Fact]
@@ -404,7 +459,7 @@ public sealed class AdminServicesTests
         govRepo.Users[1] = new User { UserId = 1, FullName = "Sys Admin", Email = "admin@test.dev" };
         govRepo.Spikes[(AuditActions.LoginFailed, AuditResults.Failure)] = [new AuditSpikeCandidate(22, null, 7)];
         govRepo.Spikes[(AuditActions.DocumentDownloaded, AuditResults.Success)] = [new AuditSpikeCandidate(33, null, 25)];
-        govRepo.AuditRows.Add(new AdminAuditLogRow(100, 22, "Bob", "bob@test.dev", clock.UtcNow, AuditActions.LoginFailed, "User", 22, AuditResults.Failure, "1.2.3.4"));
+        govRepo.AuditRows.Add(new AdminAuditLogRow(100, 22, "Bob", "bob@test.dev", clock.UtcNow, AuditActions.LoginFailed, "User", 22, AuditResults.Failure, "1.2.3.4", "Bob"));
 
         var handovers = new FakeHandoverRequestRepository(() => tx.SaveChangesCallCount);
         var statsRepo = new InMemoryAdminHandoverRepo(handovers);
@@ -444,8 +499,11 @@ public sealed class AdminServicesTests
 
         var auditSvc = new AdminAuditService(govRepo);
         var logs = await auditSvc.ListAuditLogsAsync(22, null, null, null, null, null, null, 1, 20);
-        Assert.Single(logs.Items);
-        Assert.Equal(100, (await auditSvc.GetAuditLogAsync(100)).LogId);
+        var item = Assert.Single(logs.Items);
+        Assert.Equal("Bob", item.EntityName);
+        var detail = await auditSvc.GetAuditLogAsync(100);
+        Assert.Equal(100, detail.LogId);
+        Assert.Equal("Bob", detail.EntityName);
     }
 
     private sealed class RecordingRealtimeNotifier : IHandoverRealtimeNotifier

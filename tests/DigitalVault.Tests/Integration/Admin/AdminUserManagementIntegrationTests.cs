@@ -435,6 +435,38 @@ public sealed class AdminUserManagementIntegrationTests : AdminIntegrationTestBa
     }
 
     [Fact]
+    public async Task Given_ActiveUser_When_Deleting_Then_DisabledSessionsRevoked_Idempotent_AndSelfRejected()
+    {
+        var (admin, adminToken) = await SeedAdminAsync();
+        var (target, targetToken) = await SeedAndLoginAsync("Deleted User", "deleted", RoleNames.Executor);
+
+        var resp = await DeleteAsync($"{Base}/users/{target.UserId}", adminToken);
+
+        await AssertStatusAsync(resp, HttpStatusCode.NoContent);
+
+        var detail = await JsonAsync(await GetAsync($"{Base}/users/{target.UserId}", adminToken));
+        Assert.Equal("Disabled", Str(detail, "status"));
+
+        await AssertProblemAsync(await GetAsync("/api/v1/vaults", targetToken), 401, "UNAUTHENTICATED");
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await PostJsonAsync("/api/v1/auth/login", new { email = target.Email, password = DefaultPassword })).StatusCode);
+
+        var activeSessions = await WithDbAsync(db => db.RefreshTokens.CountAsync(t => t.UserId == target.UserId && t.RevokedAt == null));
+        Assert.Equal(0, activeSessions);
+
+        var audit = Assert.Single(await AuditsAsync(AuditActions.AdminUserDeleted));
+        Assert.Equal(admin.UserId, audit.UserId);
+        Assert.Equal(target.UserId, audit.EntityId);
+
+        // Idempotent repeat returns 204 without adding another audit record.
+        await AssertStatusAsync(await DeleteAsync($"{Base}/users/{target.UserId}", adminToken), HttpStatusCode.NoContent);
+        Assert.Single(await AuditsAsync(AuditActions.AdminUserDeleted));
+
+        await AssertProblemAsync(await DeleteAsync($"{Base}/users/{admin.UserId}", adminToken), 422, "CANNOT_DELETE_SELF");
+        await AssertProblemAsync(await DeleteAsync($"{Base}/users/999999999", adminToken), 404, "NOT_FOUND");
+    }
+
+    [Fact]
     public async Task Given_PendingVerificationUser_When_Unlocking_Then_AccountMustNotBecomeActive()
     {
         // Unlock is meant to lift an admin lock. It must not let an admin (even by mistake) activate an account whose

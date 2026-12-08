@@ -14,6 +14,8 @@ public interface IAdminUserService
 
     Task<AdminUserDetailDto> UpdateUserAsync(int userId, UpdateAdminUserRequest request, CancellationToken ct = default);
 
+    Task DeleteUserAsync(int userId, CancellationToken ct = default);
+
     Task ResetUserPasswordAsync(int userId, CancellationToken ct = default);
 
     Task<AdminUserDetailDto> UpdateRolesAsync(int userId, UpdateUserRolesRequest request, CancellationToken ct = default);
