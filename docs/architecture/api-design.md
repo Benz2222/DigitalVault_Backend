@@ -226,7 +226,7 @@ Auth công khai bổ sung: `POST /auth/login` và `POST /auth/google` trả **20
 | Method | Path | Quyền | Mô tả |
 | --- | --- | --- | --- |
 | GET | `/vaults` | Owner | Vault của mình (phân trang, lọc status) |
-| POST | `/vaults` | Owner | `{ name, description }` → 201 (Status **Active** ngay, không có Draft) |
+| POST | `/vaults` | Owner | `{ name, description }` → 201 (Status **Active** ngay, không có Draft); vượt hạn mức gói → 422 `PLAN_VAULT_LIMIT_REACHED` (xem §12b) |
 | GET | `/vaults/{vaultId}` | Owner(own) | Chi tiết (kèm `handoverInstructions` đã giải mã, chỉ có ở detail, không có trong list) |
 | PUT | `/vaults/{vaultId}/handover-instructions` | Owner(own) | `{ instructions, version }` — đặt/xóa (null hoặc rỗng) hướng dẫn bàn giao ≤ 4000 ký tự, mã hóa; trả vault detail; audit `Vault.InstructionsUpdated` |
 | PUT | `/vaults/{vaultId}` | Owner(own) | `{ name, description, version }` |
@@ -325,7 +325,7 @@ Auth công khai bổ sung: `POST /auth/login` và `POST /auth/google` trả **20
 
 Serialize phân bổ đồng thời: mỗi lần thêm phân bổ làm đổi `ConcurrencyStamp` của asset, request thứ hai thua ⇒ 409.
 
-**Đã implement (Owner đợt 2, 03/12/2026):** 4 endpoint document + `PUT` handover-instructions của vault và asset (xem bảng §5, §6). Quy tắc document: tối đa **20 document Active/asset** (422 `DOCUMENT_LIMIT_REACHED`); file ≤ 10 MB (413 `PAYLOAD_TOO_LARGE`, request body giới hạn ~10,25 MB), không rỗng (400); allowlist PDF/PNG/JPEG/TXT kiểm bằng **đuôi file + magic bytes** (TXT: UTF-8 hợp lệ, không có NUL), sai → 415 `UNSUPPORTED_FILE_TYPE`; `contentType` do server quyết định (bỏ qua Content-Type client); tên file được làm sạch (bỏ đường dẫn, ký tự điều khiển, ≤ 255). SHA-256 của bản gốc lưu và kiểm khi tải. File mã hóa AES-256-GCM bằng DEK của asset (AAD gắn asset + key version + storage key), lưu ở bảng `STORED_FILES` qua `IFileStorage`; `AssetDocument.StoragePath` là khóa ngẫu nhiên, không bao giờ trả ra API. Xóa vault/asset ⇒ document Active → Revoked. Instructions: `{ instructions, version }`, null/rỗng = xóa, ≤ 4000 ký tự, version sai → 409 `CONCURRENCY_CONFLICT`; vault dùng `IEncryptionService` (purpose `vault-instructions:{vaultId}`), asset dùng DEK (AAD `...|instructions`). Mã audit: `AssetDocument.Uploaded/Downloaded/Removed`, `Vault.InstructionsUpdated`, `Asset.InstructionsUpdated`. DEK của asset được tạo ngay khi tạo asset (một lần trong transaction), nên các lần upload song song đầu tiên không còn tranh nhau tạo DEK; asset cũ chưa có DEK vẫn được tạo DEK ở lần dùng đầu, hai request đồng thời lúc đó vẫn có thể nhận 409 `DUPLICATE_DATA`. **Hạn mức dung lượng:** tổng `SizeBytes` của mọi document do Owner tải lên (kể cả đã Revoked, vì blob được giữ) cộng file mới tối đa **100 MB**; vượt ⇒ 422 `STORAGE_QUOTA_EXCEEDED` (race nhỏ được chấp nhận). Phân bổ: mỗi phân bổ tạo ra ghi một audit `Allocation.Created` (EntityType `BeneficiaryAssignment`, EntityId = assignment id), cả khi tạo asset kèm beneficiaries, thêm một phân bổ, hoặc phân bổ cả vault. `page` tối đa 100000, `pageSize` 1–100 (ngoài khoảng ⇒ 400).
+**Đã implement (Owner đợt 2, 03/12/2026):** 4 endpoint document + `PUT` handover-instructions của vault và asset (xem bảng §5, §6). Quy tắc document: tối đa **20 document Active/asset** (422 `DOCUMENT_LIMIT_REACHED`); file ≤ 10 MB (413 `PAYLOAD_TOO_LARGE`, request body giới hạn ~10,25 MB), không rỗng (400); allowlist PDF/PNG/JPEG/TXT kiểm bằng **đuôi file + magic bytes** (TXT: UTF-8 hợp lệ, không có NUL), sai → 415 `UNSUPPORTED_FILE_TYPE`; `contentType` do server quyết định (bỏ qua Content-Type client); tên file được làm sạch (bỏ đường dẫn, ký tự điều khiển, ≤ 255). SHA-256 của bản gốc lưu và kiểm khi tải. File mã hóa AES-256-GCM bằng DEK của asset (AAD gắn asset + key version + storage key), lưu ở bảng `STORED_FILES` qua `IFileStorage`; `AssetDocument.StoragePath` là khóa ngẫu nhiên, không bao giờ trả ra API. Xóa vault/asset ⇒ document Active → Revoked. Instructions: `{ instructions, version }`, null/rỗng = xóa, ≤ 4000 ký tự, version sai → 409 `CONCURRENCY_CONFLICT`; vault dùng `IEncryptionService` (purpose `vault-instructions:{vaultId}`), asset dùng DEK (AAD `...|instructions`). Mã audit: `AssetDocument.Uploaded/Downloaded/Removed`, `Vault.InstructionsUpdated`, `Asset.InstructionsUpdated`. DEK của asset được tạo ngay khi tạo asset (một lần trong transaction), nên các lần upload song song đầu tiên không còn tranh nhau tạo DEK; asset cũ chưa có DEK vẫn được tạo DEK ở lần dùng đầu, hai request đồng thời lúc đó vẫn có thể nhận 409 `DUPLICATE_DATA`. **Hạn mức dung lượng:** tổng `SizeBytes` của mọi document do Owner tải lên (kể cả đã Revoked, vì blob được giữ) cộng file mới không vượt `MaxStorageBytes` của gói hiện tại (Free 50 MB, Premium 2 GB; xem §12b); vượt ⇒ 422 `PLAN_STORAGE_LIMIT_REACHED` (thay `STORAGE_QUOTA_EXCEEDED` cũ; race nhỏ được chấp nhận). Phân bổ: mỗi phân bổ tạo ra ghi một audit `Allocation.Created` (EntityType `BeneficiaryAssignment`, EntityId = assignment id), cả khi tạo asset kèm beneficiaries, thêm một phân bổ, hoặc phân bổ cả vault. `page` tối đa 100000, `pageSize` 1–100 (ngoài khoảng ⇒ 400).
 
 **Đã implement (04/12/2026) — Beneficiary side, Owner `/beneficiaries`, readiness, dashboard, notifications:**
 - `GET /beneficiary/designations` → mảng `{ vaultId, vaultName, ownerName, status }` (status = trạng thái vault; chỉ vault có phân bổ Active của mình, không asset, không cần step-up).
@@ -461,6 +461,43 @@ Nội dung thông báo không chứa dữ liệu nhạy cảm (không tên tài 
 | POST | `/admin/integrations/{code}/check` | Kiểm tra kết nối (mock trả trạng thái) |
 
 **Quyền:** tất cả `Admin`. **Rules:** Admin **không** xem secret asset hay nội dung file của Owner; mọi hành động Admin audit với `reason` bắt buộc khi can thiệp case. Không có role Staff để gán.
+
+---
+
+## 12b. Gói dịch vụ & thanh toán VNPay — `/api/v1` (đã implement 08/12/2026)
+
+**Trách nhiệm:** gói Free/Premium, hạn mức theo gói, thanh toán Premium qua VNPay (sandbox). Chỉ **Owner** mua gói và xem gói của mình.
+**Phụ thuộc:** `SUBSCRIPTION_PLANS`, `USER_SUBSCRIPTIONS`, `PAYMENT_TRANSACTIONS`, `AuditLogs`.
+
+| Method | Path | Quyền | Mô tả |
+| --- | --- | --- | --- |
+| GET | `/subscription-plans` | Auth (mọi role) | Danh sách gói đang bán: `[{ id, name, maxVaults, maxStorageBytes, price, durationDays }]` (`durationDays` 0 = không hết hạn, gói Free) |
+| GET | `/me/subscription` | Owner | Gói hiện tại `{ planId, planName, isFree, maxVaults, maxStorageBytes, startDate, endDate, usage: { vaultCount, storageUsedBytes } }`; `startDate/endDate` = `null` với Free |
+| POST | `/payments/vnpay` | Owner | `{ planId }` → `{ transactionId, paymentUrl, amount, expiresAt }`. FE redirect trình duyệt tới `paymentUrl`. Rate limit `sensitive` |
+| GET | `/payments/vnpay/ipn` | **Anonymous** (chữ ký là xác thực) | VNPay gọi server-to-server. Luôn HTTP 200, body đúng `{"RspCode":"..","Message":".."}` (không phải ProblemDetails) |
+| GET | `/payments/vnpay/return` | Owner | FE chuyển nguyên query string VNPay → BE xác minh + chốt giao dịch → `{ transactionId, status, planName, amount, paidAt, responseCode, message }` |
+| GET | `/payments` | Owner | Lịch sử thanh toán của chính mình (mới nhất trước, phân trang `page/pageSize`): `{ transactionId, planName, amount, paymentMethod, status, transactionCode, createdAt, paidAt }` |
+
+**Luồng:** FE gọi `POST /payments/vnpay` → redirect `paymentUrl` → VNPay đưa trình duyệt về `VnPay:ReturnUrl` (trang của **FE**, mặc định `http://localhost:50808/payment/vnpay-return`) → FE gọi `GET /payments/vnpay/return?<nguyên query>` kèm JWT. VNPay cũng gọi IPN trực tiếp tới BE. IPN và return dùng **chung một đường chốt giao dịch, idempotent** (Pending → Success/Failed đúng một lần, trong một transaction cùng audit), nên khi dev/demo IPN không tới được localhost thì return vẫn kích hoạt gói. `status` ∈ `Pending | Success | Failed`.
+
+**Gói hiện tại** = `UserSubscription` Active mới nhất có `EndDate > now` (giờ từ `IClock`, đánh giá lúc đọc, không có job); không có thì Free. Mua Premium khi Premium còn hạn → `EndDate` cộng thêm `durationDays` từ `EndDate` hiện tại; ngược lại bắt đầu từ lúc thanh toán. Gói Free (giá 0) hoặc không active không mua được.
+
+**Hạn mức:** Free = 1 vault, 50 MB tài liệu; Premium = 10 vault, 2 GB, 99.000 VND / 30 ngày (seed bằng migration `AddVnPaySubscriptions`). Vault đã xóa (Closed) không tính. Dữ liệu hiện có vượt hạn mức không bị xóa/ẩn, chỉ chặn tạo mới. Storage = tổng `SizeBytes` mọi document do Owner tải lên (kể cả đã Revoked, vì blob được giữ). Kiểm trong transaction của use case; race giữa hai request song song được chấp nhận. **Thay thế** hạn mức cố định 100 MB cũ (`STORAGE_QUOTA_EXCEEDED`).
+
+**IPN contract (`vnp_*` query):** xác minh `vnp_SecureHash` (HMAC-SHA512, sort key ordinal, `key=WebUtility.UrlEncode(value)` nối `&`, bỏ `vnp_SecureHash`/`vnp_SecureHashType`, so sánh constant-time) rồi:
+
+| RspCode | Message | Khi |
+| --- | --- | --- |
+| `00` | `Confirm Success` | Giao dịch Pending được chốt (Success nếu `vnp_ResponseCode=00` và `vnp_TransactionStatus=00`, ngược lại Failed) |
+| `01` | `Order not found` | `vnp_TxnRef` không có |
+| `02` | `Order already confirmed` | Giao dịch đã Success/Failed (gọi lại an toàn) |
+| `04` | `Invalid amount` | `vnp_Amount/100` ≠ `Amount` |
+| `97` | `Invalid signature` | Sai chữ ký (hoặc chưa cấu hình VNPay) |
+| `99` | `Unknown error` | Lỗi không mong đợi (VNPay sẽ gọi lại) |
+
+**Mã lỗi mới:** `422 PLAN_VAULT_LIMIT_REACHED` (`POST /vaults`), `422 PLAN_STORAGE_LIMIT_REACHED` (upload document), `422 PLAN_NOT_PURCHASABLE` (gói Free/không active), `404 NOT_FOUND` (plan không tồn tại; giao dịch của Owner khác ở `return`), `400 INVALID_PAYMENT_SIGNATURE` / `INVALID_PAYMENT_AMOUNT` (`return`), `503 PAYMENT_NOT_CONFIGURED` (thiếu `VnPay:TmnCode`/`HashSecret`; phần còn lại của app vẫn chạy). Audit: `Payment.Created`, `Payment.Succeeded`, `Payment.Failed`.
+
+**Cấu hình** (section `VnPay`; `TmnCode`, `HashSecret` là secret — user-secrets/biến môi trường `VnPay__TmnCode`, `VnPay__HashSecret`): `BaseUrl` (mặc định sandbox `https://sandbox.vnpayment.vn/paymentv2/vpcpay.html`), `ReturnUrl` (mặc định `http://localhost:50808/payment/vnpay-return`), `Version` `2.1.0`, `PaymentTimeoutMinutes` 15. `vnp_CreateDate/ExpireDate` theo giờ Việt Nam (UTC+7, tính từ `IClock`). `HashSecret` và URL đã ký không bao giờ được log.
 
 ---
 

@@ -178,8 +178,16 @@
 | --- | --- | --- |
 | `AuditLog` | W (append-only) | Ghi trong **cùng transaction** với thay đổi nghiệp vụ (qua `ITransactionManager`) |
 
-### Luồng 13 — Gói dịch vụ & thanh toán (*phase sau*)
-`SubscriptionPlan`, `UserSubscription`, `PaymentTransaction`, `User`.
+### Luồng 13 — Gói dịch vụ & thanh toán VNPay (đã làm 08/12/2026)
+| Entity | R/W | Dùng để |
+| --- | --- | --- |
+| `SubscriptionPlan` | R | Danh sách gói đang bán, giá/thời hạn khi mua, hạn mức (`MaxVaults`, `MaxStorageBytes`) khi tạo vault/upload; seed Free (id 1) + Premium (id 2) |
+| `UserSubscription` | R/W | Gói hiện tại = Active mới nhất có `EndDate > now` (đọc, không job); IPN/return thành công tạo mới hoặc cộng `EndDate` (có `ConcurrencyStamp`) |
+| `PaymentTransaction` | R/W | Tạo Pending (`TransactionCode` = `vnp_TxnRef`), chốt Success/Failed đúng một lần bởi IPN hoặc return (idempotent, `ConcurrencyStamp`); lịch sử `GET /payments` |
+| `User` | R | Chủ giao dịch/gói (actor từ JWT) |
+| `DigitalVault` | R | Đếm vault chưa Closed của Owner để áp hạn mức |
+| `AssetDocument` | R | Tổng `SizeBytes` do Owner tải lên (kể cả Revoked) để áp hạn mức dung lượng |
+| `AuditLog` | W | `Payment.Created/Succeeded/Failed` cùng transaction |
 
 ### Luồng 14 — Trao đổi Executor ↔ LegalVerifier theo hồ sơ (Sprint 5) · EXE-5
 | Entity | R/W | Dùng để |

@@ -49,6 +49,7 @@ public static class ApiValueSets
     public const string ExecutorAssignmentStatuses = nameof(ExecutorAssignmentStatuses);
     public const string HandoverRequestTypes = nameof(HandoverRequestTypes);
     public const string HandoverRequestStatuses = nameof(HandoverRequestStatuses);
+    public const string PaymentStatuses = nameof(PaymentStatuses);
 
     public static IReadOnlyList<string> Resolve(string set) => set switch
     {
@@ -63,6 +64,7 @@ public static class ApiValueSets
         ExecutorAssignmentStatuses => Enum.GetNames<ExecutorAssignmentStatus>(),
         HandoverRequestTypes => Enum.GetNames<HandoverRequestType>(),
         HandoverRequestStatuses => Enum.GetNames<HandoverRequestStatus>(),
+        PaymentStatuses => Enum.GetNames<PaymentStatus>(),
         _ => throw new ArgumentOutOfRangeException(nameof(set), set, "Unknown value set."),
     };
 }

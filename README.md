@@ -82,6 +82,11 @@ has the exact request/response shapes and error codes.
 - **Google sign-in**: set `Google__ClientId` (the OAuth *web* client id, not a secret). Without it `POST /auth/google` answers
   503 `GOOGLE_LOGIN_NOT_CONFIGURED` and the rest of the API works. The frontend obtains an ID token (Google Identity Services) and
   posts it as `{ "idToken": "..." }`. Only tokens for that audience, with a verified email, are accepted.
+- **VNPay (Premium plan)**: Owners start on the Free plan (1 vault, 50 MB of documents) and can buy Premium (10 vaults, 2 GB, 99.000 VND / 30 days)
+  with `POST /api/v1/payments/vnpay`. Set `VnPay__TmnCode` and `VnPay__HashSecret` (sandbox credentials; secrets, use user-secrets or `.env`).
+  Without them only creating a payment answers 503 `PAYMENT_NOT_CONFIGURED`. `VnPay__ReturnUrl` is a page of the frontend
+  (default `http://localhost:50808/payment/vnpay-return`), which forwards VNPay's query string to `GET /api/v1/payments/vnpay/return` to
+  finalize the payment. VNPay's IPN (`/api/v1/payments/vnpay/ipn`) cannot reach `localhost`, so locally the return call does the job.
 
 ## Full Docker (API in a container, optional)
 

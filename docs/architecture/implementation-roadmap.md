@@ -203,7 +203,7 @@ Kiến trúc: **Traditional 3-Layer** (API → BLL → DAL). Mỗi sprint theo c
 
 ## Phase sau (ngoài scope hiện tại — user xác nhận sẽ phát triển sau)
 
-- Subscription / Payment (VNPay).
+- ~~Subscription / Payment (VNPay)~~ — **đã implement 08/12/2026** (gói Free/Premium, hạn mức vault/dung lượng, thanh toán VNPay sandbox; xem `api-design.md` §12b).
 - Realtime (SignalR) cho kênh trao đổi; chat ngoài phạm vi hồ sơ.
 - Tích hợp thật eKYC / CA chữ ký số / công chứng điện tử, xoay KEK tự động, lưu trữ cloud (Blob/S3), job scheduler nhiều instance.
 
@@ -214,7 +214,7 @@ Kiến trúc: **Traditional 3-Layer** (API → BLL → DAL). Mỗi sprint theo c
 | # | Quyết định |
 | --- | --- |
 | D1 | Runtime **.NET 10 LTS** (thay .NET 8 đã hết hỗ trợ) |
-| D2 | Subscription/Payment và Chat **để phase sau** |
+| D2 | Subscription/Payment và Chat để phase sau — **Subscription/Payment (VNPay) đã làm 08/12/2026**, Chat vẫn để sau |
 | D3 | Random Executor khi Owner không chỉ định (và khi cần thay thế); không còn bước "kích hoạt vault" (vault tạo ra là `Active`), random diễn ra khi mở hồ sơ bàn giao nếu Owner chưa chọn (module Executor làm) |
 | D4 | LegalVerifier **do hệ thống phân công** (random eligible, không xung đột lợi ích) |
 | D5 | **Traditional 3-Layer Architecture**: `DigitalVault.API` → `DigitalVault.BLL` → `DigitalVault.DAL`, test project `DigitalVault.Tests`; không Clean Architecture/CQRS/MediatR/DDD/microservices |

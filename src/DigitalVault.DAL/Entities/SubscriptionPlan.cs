@@ -21,5 +21,7 @@ public partial class SubscriptionPlan : IHasCreatedAt
 
     public DateTime CreatedAt { get; set; }
 
+    public virtual ICollection<PaymentTransaction> PaymentTransactions { get; set; } = new List<PaymentTransaction>();
+
     public virtual ICollection<UserSubscription> UserSubscriptions { get; set; } = new List<UserSubscription>();
 }

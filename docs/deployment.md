@@ -37,6 +37,10 @@ Biến môi trường:
 | `ReverseProxy__ClientIpHeader` | `CF-Connecting-IP` |
 | `Cors__AllowedOrigins__0` | `https://digital-vault-psi.vercel.app` |
 | `Google__ClientId` | Client ID web của Google |
+| `VnPay__TmnCode` | Mã website (TmnCode) VNPay. Thiếu thì chỉ tạo thanh toán trả 503 |
+| `VnPay__HashSecret` | **Secret.** Khóa HMAC của VNPay |
+| `VnPay__ReturnUrl` | Trang kết quả của FE, ví dụ `https://digital-vault-psi.vercel.app/payment/vnpay-return` (mặc định là localhost) |
+| `VnPay__BaseUrl` | Mặc định sandbox; đổi khi lên production VNPay. IPN đăng ký tại VNPay: `https://<api-host>/api/v1/payments/vnpay/ipn` |
 | `ConnectionStrings__Default` | **Secret.** Chuỗi Npgsql, Session pooler, cổng 5432 |
 | `Jwt__SigningKey` | **Secret.** Ngẫu nhiên, riêng cho production |
 | `Otp__HashKey` | **Secret.** Xem lưu ý bên dưới |
