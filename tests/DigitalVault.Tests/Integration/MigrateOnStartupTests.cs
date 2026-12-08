@@ -65,6 +65,16 @@ public sealed class MigrateOnStartupTests : IAsyncLifetime
         Assert.Equal(5, await ctx.Roles.CountAsync());
     }
 
+    [Fact]
+    public async Task Given_RemoteHost_When_MigrateOnStartupTrue_Then_MigrationSkipped_AndHostStillStarts()
+    {
+        // Unreachable remote host: if the guard did not skip migration, startup would throw on connect.
+        const string remote = "Host=aws-1-ap-northeast-1.pooler.supabase.invalid;Database=x;Username=u;Password=p;Timeout=2";
+        await using var factory = new Factory(remote, "true");
+        using var client = factory.CreateClient();
+        Assert.True((await client.GetAsync("/health")).IsSuccessStatusCode);
+    }
+
     [Theory]
     [InlineData("false")]
     [InlineData(null)]

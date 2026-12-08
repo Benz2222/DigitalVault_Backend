@@ -154,7 +154,7 @@ Chỉ Owner mua được. Đây là môi trường thử của VNPay, không tr�
 - Kho có hồ sơ đang mở thì **không sửa được** tài sản/phân bổ (409). Chuẩn bị đủ dữ liệu trước khi Executor mở hồ sơ.
 - Lỗi luôn có dạng `{ status, title, detail, code, traceId, errors? }`. Xử lý theo `code`. Danh sách `code` theo từng API có trong Swagger.
 - Mật khẩu mới: 12–128 ký tự, có ít nhất 1 chữ cái và 1 chữ số.
-- **Không** dùng `SeedDevData` hay chạy API local trỏ vào Supabase. Dữ liệu mã hóa tạo từ máy local, server không đọc được (khóa khác nhau). Chạy migration lên Supabase thì dùng `dotnet-ef database update`, không chạy API.
+- **Không** dùng `SeedDevData` hay chạy API local trỏ vào Supabase (API đã có guard: host DB không phải local thì tự bỏ qua migrate/seed lúc khởi động và ghi warning; seed không có cách ép, migrate chỉ khi `Database:AllowRemoteStartupMigration=true`). Dữ liệu mã hóa tạo từ máy local, server không đọc được (khóa khác nhau). Chạy migration lên Supabase thì dùng `dotnet-ef database update`, không chạy API.
 - Code mới có migration thì **chạy migration lên Supabase trước** rồi mới deploy Render, nếu không các API đọc cột mới trả 500.
 - Email gửi qua **Mailjet** (`in-v3.mailjet.com`, cổng 2525; Render free chặn 25/465/587). Mailjet free: 200 thư/ngày, 6.000 thư/tháng. Không bấm gửi mã liên tục.
 - Khi dán biến môi trường trên Render, kiểm tra không thừa dấu xuống dòng hay khoảng trắng ở cuối giá trị.

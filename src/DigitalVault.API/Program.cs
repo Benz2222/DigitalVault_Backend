@@ -27,18 +27,9 @@ var app = builder.Build();
 // Fail fast on the final configuration, before migrations / Run.
 _ = RequireConnectionString(app.Configuration);
 
-// Dev/demo convenience only: production config leaves this false/absent and applies migrations out-of-band.
-if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
-{
-    await app.Services.MigrateDatabaseAsync();
-}
-
-// Dev/demo convenience only: never runs outside Development.
-if (app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("Database:SeedDevData"))
-{
-    await using var scope = app.Services.CreateAsyncScope();
-    await scope.ServiceProvider.GetRequiredService<IDevDataSeeder>().SeedAsync();
-}
+// Dev/demo convenience only (migrate / seed dev data). Guarded: runs only against a local database; otherwise skipped
+// with a warning (Database:AllowRemoteStartupMigration opts migration in for a remote DB; seeding has no override).
+await app.Services.RunStartupDatabaseTasksAsync(app.Configuration, app.Environment.IsDevelopment());
 
 // Behind a platform proxy (e.g. Render + Cloudflare): take the client IP and scheme from the proxy. Must run first so
 // the exception handler, HSTS, HTTPS redirection and the rate limiter all see the real client address and scheme.
