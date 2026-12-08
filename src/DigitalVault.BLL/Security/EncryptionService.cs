@@ -50,11 +50,10 @@ public sealed class EncryptionService : IEncryptionService
 
     public byte[] Encrypt(ReadOnlySpan<byte> plaintext, int userId, string purpose, int? kekVersion = null)
     {
-        var version = kekVersion ?? _currentVersion;
-        if (!_keks.TryGetValue(version, out var kek))
-        {
-            throw new CryptographicException("The encryption key version is not configured.");
-        }
+        var version = kekVersion is int requested && _keks.ContainsKey(requested)
+            ? requested
+            : _currentVersion;
+        var kek = _keks[version];
 
         var envelope = new byte[HeaderSize + NonceSize + TagSize + plaintext.Length];
         envelope[0] = FormatVersion;

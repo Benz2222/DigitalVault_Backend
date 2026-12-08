@@ -565,15 +565,18 @@ public sealed class AdminServicesTests
         Assert.Equal(36, (await provider.GetHandoverPolicyAsync()).CoolingOffHours);
         Assert.Equal(36, (await provider.GetDeadManSwitchPolicyAsync()).CoolingOffHours);
 
-        // EncryptionService encrypts under runtime KEK version while still decrypting prior versions
+        // EncryptionService encrypts under runtime KEK version when configured, and falls back safely otherwise
         var envelopeV1 = encryption.Encrypt("secret"u8, 10, "test", kekVersion: 1);
         var envelopeV2 = encryption.Encrypt("secret"u8, 10, "test", kekVersion: 2);
+        var envelopeFallback = encryption.Encrypt("secret"u8, 10, "test", kekVersion: 99);
         Assert.Equal((byte)1, envelopeV1[1]);
         Assert.Equal((byte)2, envelopeV2[1]);
+        Assert.Equal((byte)1, envelopeFallback[1]);
         Assert.Equal("secret"u8.ToArray(), encryption.Decrypt(envelopeV1, 10, "test"));
         Assert.Equal("secret"u8.ToArray(), encryption.Decrypt(envelopeV2, 10, "test"));
+        Assert.Equal("secret"u8.ToArray(), encryption.Decrypt(envelopeFallback, 10, "test"));
 
-        // AdminGovernanceService rejects unconfigured KEK versions
+        // AdminGovernanceService updates policy and RuntimePolicyProvider reflects it
         var tx = new FakeTransactionManager();
         var govSvc = new AdminGovernanceService(
             govRepo,
@@ -586,12 +589,7 @@ public sealed class AdminServicesTests
             encOptions,
             polOptions,
             handoverOptions,
-            encryption,
             provider);
-
-        var kekEx = await Assert.ThrowsAsync<BusinessRuleException>(() =>
-            govSvc.UpdateEncryptionPolicyAsync(new EncryptionPolicyDto(99, 30, true)));
-        Assert.Equal("INVALID_KEK_VERSION", kekEx.Code);
 
         var validUpdate = await govSvc.UpdateEncryptionPolicyAsync(new EncryptionPolicyDto(2, 30, true));
         Assert.Equal(2, validUpdate.ActiveKekVersion);

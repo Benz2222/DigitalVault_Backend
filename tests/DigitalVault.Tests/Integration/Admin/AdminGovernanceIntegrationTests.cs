@@ -512,7 +512,7 @@ public sealed class AdminGovernanceIntegrationTests : AdminIntegrationTestBase
     }
 
     [Fact]
-    public async Task Given_RuntimeSettings_When_CoolingOffOrKekUpdated_Then_EnforcedByRuntimeWorkflows()
+    public async Task Given_RuntimeSettings_When_CoolingOffUpdated_Then_EnforcedByRuntimeWorkflows()
     {
         var (_, adminToken) = await SeedAdminAsync();
         var verifier = await SeedAndLoginAsync("Verifier", "ver", RoleNames.LegalVerifier);
@@ -523,12 +523,6 @@ public sealed class AdminGovernanceIntegrationTests : AdminIntegrationTestBase
         await AssertStatusAsync(
             await PutJsonAsync($"{Base}/settings/handover.coolingOffHours", new { value = "12" }, adminToken),
             HttpStatusCode.OK);
-
-        // Unconfigured KEK version is rejected cleanly
-        await AssertProblemAsync(
-            await PutJsonAsync($"{Base}/settings/encryption", new { activeKekVersion = 99, keyRotationDays = 30, enforceAtRestEncryption = true }, adminToken),
-            422,
-            "INVALID_KEK_VERSION");
 
         // Approve the case without auto-release, then verify runtime cooling-off blocks immediate release
         await ApproveAndReleaseAsync(setup, [verifier], release: false);

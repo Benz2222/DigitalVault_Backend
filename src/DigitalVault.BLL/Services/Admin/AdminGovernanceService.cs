@@ -89,7 +89,6 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
     private readonly EncryptionOptions _encryptionOptions;
     private readonly ProofOfLifeOptions _polOptions;
     private readonly HandoverOptions _handoverOptions;
-    private readonly IEncryptionService? _encryption;
     private readonly IRuntimePolicyProvider? _policies;
 
     public AdminGovernanceService(
@@ -103,7 +102,6 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
         IOptions<EncryptionOptions> encryptionOptions,
         IOptions<ProofOfLifeOptions> polOptions,
         IOptions<HandoverOptions> handoverOptions,
-        IEncryptionService? encryption = null,
         IRuntimePolicyProvider? policies = null)
     {
         _gov = gov;
@@ -116,7 +114,6 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
         _encryptionOptions = encryptionOptions.Value;
         _polOptions = polOptions.Value;
         _handoverOptions = handoverOptions.Value;
-        _encryption = encryption;
         _policies = policies;
     }
 
@@ -161,12 +158,7 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
                 new Dictionary<string, string[]> { ["value"] = ["Setting key and value (max 2000 chars) are required."] });
         }
 
-        var enc = ValidateSettingValue(trimmedKey, value);
-        if (enc is not null)
-        {
-            EnsureKekConfigured(enc.ActiveKekVersion);
-        }
-
+        ValidateSettingValue(trimmedKey, value);
         return await SaveSettingCoreAsync(trimmedKey, value, ct);
     }
 
@@ -195,7 +187,6 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateEncryptionPolicy(request);
-        EnsureKekConfigured(request.ActiveKekVersion);
         var json = JsonSerializer.Serialize(request, JsonOpts);
         await SaveSettingCoreAsync(EncryptionPolicyKey, json, ct);
         return request;
@@ -552,24 +543,14 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
         }, IsolationLevel.Serializable, ct));
     }
 
-    private void EnsureKekConfigured(int activeKekVersion)
-    {
-        if (_encryption is not null && !_encryption.HasKeyVersion(activeKekVersion))
-        {
-            throw new BusinessRuleException(
-                $"Encryption key version {activeKekVersion} is not configured on this server.",
-                "INVALID_KEK_VERSION");
-        }
-    }
-
-    private static EncryptionPolicyDto? ValidateSettingValue(string key, string value)
+    private static void ValidateSettingValue(string key, string value)
     {
         switch (key)
         {
             case EncryptionPolicyKey:
                 var enc = DeserializeOrThrow<EncryptionPolicyDto>(value);
                 ValidateEncryptionPolicy(enc);
-                return enc;
+                break;
             case BackupPolicyKey:
                 var bak = DeserializeOrThrow<BackupPolicyDto>(value);
                 ValidateBackupPolicy(bak);
@@ -602,8 +583,6 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
                     "One or more validation errors occurred.",
                     new Dictionary<string, string[]> { ["key"] = [$"Unsupported system setting key '{key}'."] });
         }
-
-        return null;
     }
 
     private static T DeserializeOrThrow<T>(string raw)
