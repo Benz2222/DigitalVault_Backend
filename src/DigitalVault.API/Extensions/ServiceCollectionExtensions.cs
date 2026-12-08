@@ -44,6 +44,25 @@ public static class ServiceCollectionExtensions
         services.AddOptions<HandoverOptions>().BindConfiguration(HandoverOptions.SectionName).ValidateOnStart();
         services.AddOptions<ProofOfLifeOptions>().BindConfiguration(ProofOfLifeOptions.SectionName).ValidateOnStart();
 
+        // Env values pasted on hosting dashboards often carry a trailing newline/space. Trimming here (before validation) is safe:
+        // SMTP keys and VNPay secrets never have meaningful surrounding whitespace, so trimming the password/secret is fine.
+        services.PostConfigure<SmtpOptions>(o =>
+        {
+            o.Host = Trim(o.Host);
+            o.UserName = Trim(o.UserName);
+            o.Password = Trim(o.Password);
+            o.FromAddress = Trim(o.FromAddress);
+            o.FromName = Trim(o.FromName);
+        });
+        services.PostConfigure<VnPayOptions>(o =>
+        {
+            o.TmnCode = Trim(o.TmnCode);
+            o.HashSecret = Trim(o.HashSecret);
+            o.BaseUrl = Trim(o.BaseUrl);
+            o.ReturnUrl = Trim(o.ReturnUrl);
+            o.Version = Trim(o.Version);
+        });
+
         services.AddSingleton<IValidateOptions<ReverseProxySettings>, ReverseProxySettingsValidator>();
         services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>();
         services.AddSingleton<IValidateOptions<OtpOptions>, OtpOptionsValidator>();
@@ -62,6 +81,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IPostConfigureOptions<EncryptionOptions>>(sp => sp.GetRequiredService<DevelopmentDefaults>());
         return services;
     }
+
+    private static string Trim(string? value) => value?.Trim() ?? string.Empty;
 
     public static IServiceCollection AddApiAuthentication(this IServiceCollection services)
     {
