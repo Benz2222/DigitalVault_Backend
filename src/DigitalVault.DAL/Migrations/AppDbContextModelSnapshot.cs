@@ -1259,11 +1259,34 @@ namespace DigitalVault.DAL.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<Guid>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("PaidAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("PaymentMethod")
                         .IsRequired()
+                        .HasMaxLength(50)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<int?>("PlanId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ProviderResponseCode")
+                        .HasMaxLength(10)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("ProviderTransactionNo")
                         .HasMaxLength(50)
                         .IsUnicode(false)
                         .HasColumnType("character varying(50)");
@@ -1282,16 +1305,28 @@ namespace DigitalVault.DAL.Migrations
                         .IsUnicode(false)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("UserId")
                         .HasColumnType("integer");
 
                     b.HasKey("TransactionId");
 
+                    b.HasIndex(new[] { "PlanId" }, "IX_PAYMENT_TRANSACTIONS_PlanId");
+
                     b.HasIndex(new[] { "SubscriptionId" }, "IX_PAYMENT_TRANSACTIONS_SubscriptionId");
 
                     b.HasIndex(new[] { "UserId" }, "IX_PAYMENT_TRANSACTIONS_UserId");
 
-                    b.ToTable("PAYMENT_TRANSACTIONS", (string)null);
+                    b.HasIndex(new[] { "PaymentMethod", "TransactionCode" }, "UQ_PAYMENT_TRANSACTIONS_Method_Code")
+                        .IsUnique()
+                        .HasFilter("\"TransactionCode\" IS NOT NULL");
+
+                    b.ToTable("PAYMENT_TRANSACTIONS", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PAYMENT_TRANSACTIONS_Status", "\"Status\" IN ('Pending', 'Success', 'Failed')");
+                        });
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.ProfessionalProfile", b =>
@@ -1724,7 +1759,34 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasKey("PlanId");
 
+                    b.HasIndex(new[] { "PlanName" }, "UQ_SUBSCRIPTION_PLANS_PlanName")
+                        .IsUnique();
+
                     b.ToTable("SUBSCRIPTION_PLANS", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            PlanId = 1,
+                            CreatedAt = new DateTime(2026, 12, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            DurationDays = 0,
+                            IsActive = true,
+                            MaxStorageBytes = 52428800L,
+                            MaxVaults = 1,
+                            PlanName = "Free",
+                            Price = 0m
+                        },
+                        new
+                        {
+                            PlanId = 2,
+                            CreatedAt = new DateTime(2026, 12, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            DurationDays = 30,
+                            IsActive = true,
+                            MaxStorageBytes = 2147483648L,
+                            MaxVaults = 10,
+                            PlanName = "Premium",
+                            Price = 99000m
+                        });
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.SystemSetting", b =>
@@ -1909,6 +1971,10 @@ namespace DigitalVault.DAL.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("SubscriptionId"));
 
+                    b.Property<Guid>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("EndDate")
                         .HasColumnType("timestamp with time zone");
 
@@ -1933,7 +1999,10 @@ namespace DigitalVault.DAL.Migrations
 
                     b.HasIndex(new[] { "UserId" }, "IX_USER_SUBSCRIPTIONS_UserId");
 
-                    b.ToTable("USER_SUBSCRIPTIONS", (string)null);
+                    b.ToTable("USER_SUBSCRIPTIONS", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_USER_SUBSCRIPTIONS_Status", "\"Status\" IN ('Active', 'Expired')");
+                        });
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.Vault", b =>
@@ -2386,6 +2455,12 @@ namespace DigitalVault.DAL.Migrations
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.PaymentTransaction", b =>
                 {
+                    b.HasOne("DigitalVault.DAL.Entities.SubscriptionPlan", "Plan")
+                        .WithMany("PaymentTransactions")
+                        .HasForeignKey("PlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_PayTrans_Plans");
+
                     b.HasOne("DigitalVault.DAL.Entities.UserSubscription", "Subscription")
                         .WithMany("PaymentTransactions")
                         .HasForeignKey("SubscriptionId")
@@ -2398,6 +2473,8 @@ namespace DigitalVault.DAL.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_PayTrans_Users");
+
+                    b.Navigation("Plan");
 
                     b.Navigation("Subscription");
 
@@ -2632,6 +2709,8 @@ namespace DigitalVault.DAL.Migrations
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.SubscriptionPlan", b =>
                 {
+                    b.Navigation("PaymentTransactions");
+
                     b.Navigation("UserSubscriptions");
                 });
 

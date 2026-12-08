@@ -121,6 +121,11 @@ public static class AuditActions
     public const string AdminCaseCancelled = "Admin.CaseCancelled";
     public const string AdminSecurityAlertResolved = "Admin.SecurityAlertResolved";
     public const string AdminIntegrationChecked = "Admin.IntegrationChecked";
+
+    // Payments
+    public const string PaymentCreated = "Payment.Created";
+    public const string PaymentSucceeded = "Payment.Succeeded";
+    public const string PaymentFailed = "Payment.Failed";
 }
 
 public sealed class AuditService : IAuditService

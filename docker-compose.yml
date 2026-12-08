@@ -44,6 +44,10 @@ services:
       # Do not give these an empty default: an empty KEK makes startup fail.
       Encryption__Keks__1:
       Otp__HashKey:
+      # VNPay sandbox credentials and the frontend result page (all optional; a null value = take from the environment, else leave out).
+      VnPay__TmnCode:
+      VnPay__HashSecret:
+      VnPay__ReturnUrl:
     ports:
       - "${API_PORT:-8080}:8080"
 

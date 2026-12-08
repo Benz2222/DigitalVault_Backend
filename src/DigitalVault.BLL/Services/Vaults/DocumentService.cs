@@ -23,6 +23,7 @@ public sealed class DocumentService : IDocumentService
     private readonly IDocumentRepository _documents;
     private readonly IFileStorage _files;
     private readonly VaultChangeGuard _guard;
+    private readonly IPlanLimitService _limits;
     private readonly AssetSecretProtector _protector;
     private readonly AssetKeyProvider _keys;
     private readonly IAuditService _audit;
@@ -36,6 +37,7 @@ public sealed class DocumentService : IDocumentService
         IDocumentRepository documents,
         IFileStorage files,
         VaultChangeGuard guard,
+        IPlanLimitService limits,
         AssetSecretProtector protector,
         AssetKeyProvider keys,
         IAuditService audit,
@@ -48,6 +50,7 @@ public sealed class DocumentService : IDocumentService
         _documents = documents;
         _files = files;
         _guard = guard;
+        _limits = limits;
         _protector = protector;
         _keys = keys;
         _audit = audit;
@@ -93,13 +96,7 @@ public sealed class DocumentService : IDocumentService
                     $"An asset can have at most {DocumentRules.MaxActivePerAsset} documents. Delete one first.", "DOCUMENT_LIMIT_REACHED");
             }
 
-            var used = await _documents.SumSizeByUploaderAsync(ownerId, token); // includes Revoked: their blobs are kept
-            if (used + content.Length > DocumentRules.MaxTotalBytesPerOwner)
-            {
-                throw new BusinessRuleException(
-                    $"Your total document storage is limited to {DocumentRules.MaxTotalBytesPerOwner / (1024 * 1024)} MB. This file would exceed the limit.",
-                    "STORAGE_QUOTA_EXCEEDED");
-            }
+            await _limits.EnsureStorageAvailableAsync(ownerId, content.Length, token); // plan limit; includes Revoked documents (their blobs are kept)
 
             var storageKey = RandomNumberGenerator.GetHexString(32, lowercase: true);
             var key = await _keys.GetOrCreateAsync(asset.AssetId, ownerId, token);

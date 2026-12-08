@@ -138,6 +138,7 @@ Mức độ: **Cao** = phá vỡ luật nghiệp vụ/bảo mật · **Trung bì
 | B17 | TB | ADM-2: cảnh báo truy cập bất thường | Không có | Thêm `SECURITY_ALERTS(Id, RuleCode, Severity, UserId NULL, VaultId NULL, Details, Status, CreatedAt, ResolvedBy, ResolvedAt)` |
 | B18 | Thấp | ADM-4: quản lý tích hợp bên thứ ba | Không có | Thêm `INTEGRATION_SETTINGS(Code PK, Provider, IsEnabled, LastCheckedAt, LastCheckStatus)`; secret không lưu DB |
 | B12 | Thấp | Thanh toán (phase sau) | `PAYMENT_TRANSACTIONS.TransactionCode` không unique → callback VNPay gửi 2 lần bị ghi 2 lần | Filtered unique `(PaymentMethod, TransactionCode) WHERE TransactionCode IS NOT NULL` |
+|  |  | **Trạng thái: đã làm (08/12/2026)** | Migration `AddVnPaySubscriptions` | Filtered unique index `UQ_PAYMENT_TRANSACTIONS_Method_Code` `(PaymentMethod, TransactionCode) WHERE TransactionCode IS NOT NULL`; `TransactionCode` = `vnp_TxnRef` do server sinh. Kèm: `PAYMENT_TRANSACTIONS` thêm `PlanId` (FK, nullable cho hàng cũ), `ProviderTransactionNo`, `ProviderResponseCode`, `PaidAt`, `ExpiresAt`, `UpdatedAt`, `ConcurrencyStamp` + CHECK `Status` (`Pending/Success/Failed`); `USER_SUBSCRIPTIONS` thêm `ConcurrencyStamp` + CHECK `Status` (`Active/Expired`); unique `UQ_SUBSCRIPTION_PLANS_PlanName`; seed 2 gói Free/Premium |
 
 ### 4.4 Hiệu năng & quy ước
 

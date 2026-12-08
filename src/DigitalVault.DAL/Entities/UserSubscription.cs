@@ -1,9 +1,10 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
+using DigitalVault.DAL.Enums;
 
 namespace DigitalVault.DAL.Entities;
 
-public partial class UserSubscription
+public partial class UserSubscription : IHasConcurrencyStamp
 {
     public int SubscriptionId { get; set; }
 
@@ -15,7 +16,9 @@ public partial class UserSubscription
 
     public DateTime EndDate { get; set; }
 
-    public string Status { get; set; } = null!;
+    public UserSubscriptionStatus Status { get; set; }
+
+    public Guid ConcurrencyStamp { get; set; }
 
     public virtual ICollection<PaymentTransaction> PaymentTransactions { get; set; } = new List<PaymentTransaction>();
 

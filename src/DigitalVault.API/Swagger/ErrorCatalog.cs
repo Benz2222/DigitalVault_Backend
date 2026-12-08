@@ -62,7 +62,7 @@ public static class ErrorCatalog
         ["Notifications.MarkAllRead"] = Doc(204),
 
         // ---- vaults
-        ["Vaults.Create"] = Doc(201),
+        ["Vaults.Create"] = Doc(201, "422 PLAN_VAULT_LIMIT_REACHED"),
         ["Vaults.Update"] = Errors($"409 CONCURRENCY_CONFLICT {Editable}"),
         ["Vaults.UpdateHandoverInstructions"] = Errors($"409 CONCURRENCY_CONFLICT {Editable}"),
         ["Vaults.Delete"] = Doc(204, $"409 CONCURRENCY_CONFLICT {Editable}"),
@@ -82,9 +82,13 @@ public static class ErrorCatalog
 
         // ---- documents
         ["Documents.Upload"] = Doc(201, $"409 {Editable}", "413 PAYLOAD_TOO_LARGE", "415 UNSUPPORTED_FILE_TYPE",
-            "422 DOCUMENT_LIMIT_REACHED STORAGE_QUOTA_EXCEEDED"),
+            "422 DOCUMENT_LIMIT_REACHED PLAN_STORAGE_LIMIT_REACHED"),
         ["Documents.Download"] = new(200, new Dictionary<int, string[]>(), IsFile: true),
         ["Documents.Delete"] = Doc(204, $"409 {Editable}"),
+
+        // ---- subscription & payments
+        ["Payments.CreateVnPay"] = Errors("404 NOT_FOUND", "422 PLAN_NOT_PURCHASABLE", "503 PAYMENT_NOT_CONFIGURED"),
+        ["Payments.VnPayReturn"] = Errors("400 INVALID_PAYMENT_SIGNATURE INVALID_PAYMENT_AMOUNT", "404 NOT_FOUND", "503 PAYMENT_NOT_CONFIGURED"),
 
         // ---- handover & legal
         ["Executor.ReleaseCase"] = Errors("409 HANDOVER_INVALID_STATE COOLING_OFF_ACTIVE", "422 CANNOT_RELEASE"),

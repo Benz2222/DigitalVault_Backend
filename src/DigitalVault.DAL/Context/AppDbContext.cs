@@ -673,22 +673,40 @@ public partial class AppDbContext : DbContext
         {
             entity.HasKey(e => e.TransactionId);
 
-            entity.ToTable("PAYMENT_TRANSACTIONS");
+            entity.ToTable("PAYMENT_TRANSACTIONS", t =>
+                t.HasCheckConstraint("CK_PAYMENT_TRANSACTIONS_Status", sql.InEnum<PaymentStatus>(nameof(PaymentTransaction.Status))));
 
             entity.HasIndex(e => e.SubscriptionId, "IX_PAYMENT_TRANSACTIONS_SubscriptionId");
 
             entity.HasIndex(e => e.UserId, "IX_PAYMENT_TRANSACTIONS_UserId");
 
+            entity.HasIndex(e => e.PlanId, "IX_PAYMENT_TRANSACTIONS_PlanId");
+
+            // Our reference sent to the payment provider is unique per method (review item B12).
+            entity.HasIndex(e => new { e.PaymentMethod, e.TransactionCode }, "UQ_PAYMENT_TRANSACTIONS_Method_Code")
+                .IsUnique()
+                .HasFilter(sql.IsNotNull(nameof(PaymentTransaction.TransactionCode)));
+
             entity.Property(e => e.Amount).HasPrecision(18, 2);
             entity.Property(e => e.PaymentMethod)
                 .HasMaxLength(50)
                 .IsUnicode(false);
-            entity.Property(e => e.Status)
-                .HasMaxLength(20)
-                .IsUnicode(false);
+            AsString(entity.Property(e => e.Status), 20);
             entity.Property(e => e.TransactionCode)
                 .HasMaxLength(100)
                 .IsUnicode(false);
+            entity.Property(e => e.ProviderTransactionNo)
+                .HasMaxLength(50)
+                .IsUnicode(false);
+            entity.Property(e => e.ProviderResponseCode)
+                .HasMaxLength(10)
+                .IsUnicode(false);
+            ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
+
+            entity.HasOne(d => d.Plan).WithMany(p => p.PaymentTransactions)
+                .HasForeignKey(d => d.PlanId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_PayTrans_Plans");
 
             entity.HasOne(d => d.Subscription).WithMany(p => p.PaymentTransactions)
                 .HasForeignKey(d => d.SubscriptionId)
@@ -899,8 +917,23 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("SUBSCRIPTION_PLANS");
 
+            entity.HasIndex(e => e.PlanName, "UQ_SUBSCRIPTION_PLANS_PlanName").IsUnique();
+
             entity.Property(e => e.PlanName).HasMaxLength(100);
             entity.Property(e => e.Price).HasPrecision(18, 2);
+
+            // Free: the default plan of every Owner without an active paid subscription (DurationDays 0 = no expiry).
+            entity.HasData(
+                new SubscriptionPlan
+                {
+                    PlanId = 1, PlanName = "Free", MaxVaults = 1, MaxStorageBytes = 50L * 1024 * 1024,
+                    Price = 0m, DurationDays = 0, IsActive = true, CreatedAt = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+                },
+                new SubscriptionPlan
+                {
+                    PlanId = 2, PlanName = "Premium", MaxVaults = 10, MaxStorageBytes = 2L * 1024 * 1024 * 1024,
+                    Price = 99000m, DurationDays = 30, IsActive = true, CreatedAt = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+                });
         });
 
         modelBuilder.Entity<TwoFactorAuth>(entity =>
@@ -970,15 +1003,15 @@ public partial class AppDbContext : DbContext
         {
             entity.HasKey(e => e.SubscriptionId);
 
-            entity.ToTable("USER_SUBSCRIPTIONS");
+            entity.ToTable("USER_SUBSCRIPTIONS", t =>
+                t.HasCheckConstraint("CK_USER_SUBSCRIPTIONS_Status", sql.InEnum<UserSubscriptionStatus>(nameof(UserSubscription.Status))));
 
             entity.HasIndex(e => e.PlanId, "IX_USER_SUBSCRIPTIONS_PlanId");
 
             entity.HasIndex(e => e.UserId, "IX_USER_SUBSCRIPTIONS_UserId");
 
-            entity.Property(e => e.Status)
-                .HasMaxLength(20)
-                .IsUnicode(false);
+            AsString(entity.Property(e => e.Status), 20);
+            ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
 
             entity.HasOne(d => d.Plan).WithMany(p => p.UserSubscriptions)
                 .HasForeignKey(d => d.PlanId)

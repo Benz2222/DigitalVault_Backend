@@ -23,7 +23,6 @@ public static class HandoverInstructionRules
 public static class DocumentRules
 {
     public const int MaxFileBytes = 10 * 1024 * 1024;
-    public const long MaxTotalBytesPerOwner = 100L * 1024 * 1024;
     public const int MaxActivePerAsset = 20;
     public const int FileNameMaxLength = 255;
     private const string AllowedTypes = "PDF, PNG, JPEG, TXT";

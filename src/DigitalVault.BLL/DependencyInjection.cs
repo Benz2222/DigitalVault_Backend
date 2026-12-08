@@ -13,6 +13,7 @@ using DigitalVault.BLL.Services.Executor;
 using DigitalVault.BLL.Services.Handover;
 using DigitalVault.BLL.Services.Legal;
 using DigitalVault.BLL.Services.Owner;
+using DigitalVault.BLL.Services.Payments;
 using DigitalVault.BLL.Services.Vaults;
 using DigitalVault.DAL;
 using Microsoft.Extensions.DependencyInjection;
@@ -73,6 +74,9 @@ public static class DependencyInjection
         services.AddScoped<AssetKeyProvider>();
         services.AddScoped<VaultChangeGuard>();
         services.AddScoped<IDocumentService, DocumentService>();
+        services.AddScoped<IPlanLimitService, PlanLimitService>();
+        services.AddScoped<ISubscriptionService, SubscriptionService>();
+        services.AddScoped<IPaymentService, PaymentService>();
         services.AddScoped<BeneficiaryAllocator>();
         services.AddScoped<IVaultService, VaultService>();
         services.AddScoped<IAssetService, AssetService>();

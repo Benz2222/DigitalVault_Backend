@@ -21,6 +21,7 @@ public sealed class VaultService : IVaultService
     private readonly IDocumentRepository _documents;
     private readonly IExecutorAssignmentRepository _executorAssignments;
     private readonly VaultChangeGuard _guard;
+    private readonly IPlanLimitService _limits;
     private readonly IEncryptionService _encryption;
     private readonly IAuditService _audit;
     private readonly ITransactionManager _tx;
@@ -33,6 +34,7 @@ public sealed class VaultService : IVaultService
         IDocumentRepository documents,
         IExecutorAssignmentRepository executorAssignments,
         VaultChangeGuard guard,
+        IPlanLimitService limits,
         IEncryptionService encryption,
         IAuditService audit,
         ITransactionManager tx,
@@ -44,6 +46,7 @@ public sealed class VaultService : IVaultService
         _documents = documents;
         _executorAssignments = executorAssignments;
         _guard = guard;
+        _limits = limits;
         _encryption = encryption;
         _audit = audit;
         _tx = tx;
@@ -87,6 +90,7 @@ public sealed class VaultService : IVaultService
 
         return await _tx.ExecuteAsync(async token =>
         {
+            await _limits.EnsureCanCreateVaultAsync(ownerId, token); // Free plan: 1 vault; existing vaults are never touched
             var vault = new Vault
             {
                 OwnerId = ownerId,
