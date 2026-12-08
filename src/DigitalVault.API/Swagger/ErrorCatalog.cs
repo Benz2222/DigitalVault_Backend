@@ -92,8 +92,11 @@ public static class ErrorCatalog
 
         // ---- admin
         ["Admin.CreateUser"] = Doc(201, "409 EMAIL_ALREADY_EXISTS DUPLICATE_DATA"),
+        ["Admin.UpdateUser"] = Errors("409 EMAIL_ALREADY_EXISTS DUPLICATE_DATA"),
+        ["Admin.ResetUserPassword"] = Doc(204, "409 USER_NOT_ACTIVE"),
         ["Admin.UpdateRoles"] = Errors("422 CANNOT_REMOVE_OWN_ADMIN_ROLE"),
         ["Admin.LockUser"] = Errors("422 CANNOT_LOCK_SELF"),
+        ["Admin.UnlockUser"] = Errors("409 USER_NOT_LOCKED"),
         ["Admin.UpdateProfessionalProfile"] = Errors("422 INVALID_PROFESSIONAL_ROLE"),
         ["Admin.ReassignExecutor"] = Errors("409 HANDOVER_INVALID_STATE", "422 EXECUTOR_NOT_ELIGIBLE NO_ELIGIBLE_EXECUTOR"),
         ["Admin.ReassignVerifier"] = Errors("409 HANDOVER_INVALID_STATE", "422 NO_ELIGIBLE_LEGAL_VERIFIER"),

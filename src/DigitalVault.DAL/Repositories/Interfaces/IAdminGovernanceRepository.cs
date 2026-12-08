@@ -30,6 +30,8 @@ public interface IAdminGovernanceRepository
 
     Task<SecurityAlert?> GetAlertByIdAsync(long alertId, CancellationToken ct = default);
 
+    Task LoadAlertResolverAsync(SecurityAlert alert, CancellationToken ct = default);
+
     Task<bool> HasOpenAlertAsync(string ruleCode, int? userId, int? vaultId, CancellationToken ct = default);
 
     void AddAlert(SecurityAlert alert);
