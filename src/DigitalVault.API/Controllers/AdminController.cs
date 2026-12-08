@@ -50,6 +50,18 @@ public sealed class AdminController : ControllerBase
         return CreatedAtAction(nameof(GetUser), new { userId = dto.UserId }, dto);
     }
 
+    [HttpPut("users/{userId:int}")]
+    public async Task<ActionResult<AdminUserDetailDto>> UpdateUser(
+        int userId, UpdateAdminUserRequest request, CancellationToken ct)
+        => Ok(await _users.UpdateUserAsync(userId, request, ct));
+
+    [HttpPost("users/{userId:int}/reset-password")]
+    public async Task<IActionResult> ResetUserPassword(int userId, CancellationToken ct)
+    {
+        await _users.ResetUserPasswordAsync(userId, ct);
+        return NoContent();
+    }
+
     [HttpPut("users/{userId:int}/roles")]
     public async Task<ActionResult<AdminUserDetailDto>> UpdateRoles(
         int userId, UpdateUserRolesRequest request, CancellationToken ct)

@@ -40,7 +40,8 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
             RoleNames.Admin,
             "System administrator responsible for user governance, workflow intervention, audit review, security alerts, and policy configuration (no access to Owner secrets).",
             [
-                "admin:users:read", "admin:users:create", "admin:users:roles", "admin:users:lock", "admin:users:professional-profile",
+                "admin:users:read", "admin:users:create", "admin:users:update", "admin:users:reset-password",
+                "admin:users:roles", "admin:users:lock", "admin:users:professional-profile",
                 "admin:cases:read", "admin:cases:reassign", "admin:cases:cancel",
                 "admin:settings:read", "admin:settings:write", "admin:stats:read", "admin:rbac:read",
                 "admin:security-alerts:read", "admin:security-alerts:resolve",
@@ -319,6 +320,7 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
             _audit.Record(AuditActions.AdminSecurityAlertResolved, actorId, AuditResults.Success, "SecurityAlert", null);
             await _tx.SaveChangesAsync(token);
 
+            await _gov.LoadAlertResolverAsync(alert, token);
             return MapAlert(alert);
         }, IsolationLevel.Serializable, ct));
     }
