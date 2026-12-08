@@ -89,6 +89,8 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
     private readonly EncryptionOptions _encryptionOptions;
     private readonly ProofOfLifeOptions _polOptions;
     private readonly HandoverOptions _handoverOptions;
+    private readonly IEncryptionService? _encryption;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public AdminGovernanceService(
         IAdminGovernanceRepository gov,
@@ -100,7 +102,9 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
         IClock clock,
         IOptions<EncryptionOptions> encryptionOptions,
         IOptions<ProofOfLifeOptions> polOptions,
-        IOptions<HandoverOptions> handoverOptions)
+        IOptions<HandoverOptions> handoverOptions,
+        IEncryptionService? encryption = null,
+        IRuntimePolicyProvider? policies = null)
     {
         _gov = gov;
         _handoverStats = handoverStats;
@@ -112,6 +116,8 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
         _encryptionOptions = encryptionOptions.Value;
         _polOptions = polOptions.Value;
         _handoverOptions = handoverOptions.Value;
+        _encryption = encryption;
+        _policies = policies;
     }
 
     public async Task<AdminStatsDto> GetStatsAsync(CancellationToken ct = default)
@@ -155,12 +161,22 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
                 new Dictionary<string, string[]> { ["value"] = ["Setting key and value (max 2000 chars) are required."] });
         }
 
-        ValidateSettingValue(trimmedKey, value);
+        var enc = ValidateSettingValue(trimmedKey, value);
+        if (enc is not null)
+        {
+            EnsureKekConfigured(enc.ActiveKekVersion);
+        }
+
         return await SaveSettingCoreAsync(trimmedKey, value, ct);
     }
 
     public async Task<EncryptionPolicyDto> GetEncryptionPolicyAsync(CancellationToken ct = default)
     {
+        if (_policies is not null)
+        {
+            return await _policies.GetEncryptionPolicyAsync(ct);
+        }
+
         var setting = await _gov.GetSettingAsync(EncryptionPolicyKey, ct);
         if (setting is not null)
         {
@@ -179,6 +195,7 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateEncryptionPolicy(request);
+        EnsureKekConfigured(request.ActiveKekVersion);
         var json = JsonSerializer.Serialize(request, JsonOpts);
         await SaveSettingCoreAsync(EncryptionPolicyKey, json, ct);
         return request;
@@ -216,6 +233,11 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
 
     public async Task<DeadManSwitchPolicyDto> GetDeadManSwitchPolicyAsync(CancellationToken ct = default)
     {
+        if (_policies is not null)
+        {
+            return await _policies.GetDeadManSwitchPolicyAsync(ct);
+        }
+
         var setting = await _gov.GetSettingAsync(DeadManSwitchPolicyKey, ct);
         if (setting is not null)
         {
@@ -530,14 +552,24 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
         }, IsolationLevel.Serializable, ct));
     }
 
-    private static void ValidateSettingValue(string key, string value)
+    private void EnsureKekConfigured(int activeKekVersion)
+    {
+        if (_encryption is not null && !_encryption.HasKeyVersion(activeKekVersion))
+        {
+            throw new BusinessRuleException(
+                $"Encryption key version {activeKekVersion} is not configured on this server.",
+                "INVALID_KEK_VERSION");
+        }
+    }
+
+    private static EncryptionPolicyDto? ValidateSettingValue(string key, string value)
     {
         switch (key)
         {
             case EncryptionPolicyKey:
                 var enc = DeserializeOrThrow<EncryptionPolicyDto>(value);
                 ValidateEncryptionPolicy(enc);
-                break;
+                return enc;
             case BackupPolicyKey:
                 var bak = DeserializeOrThrow<BackupPolicyDto>(value);
                 ValidateBackupPolicy(bak);
@@ -570,6 +602,8 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
                     "One or more validation errors occurred.",
                     new Dictionary<string, string[]> { ["key"] = [$"Unsupported system setting key '{key}'."] });
         }
+
+        return null;
     }
 
     private static T DeserializeOrThrow<T>(string raw)

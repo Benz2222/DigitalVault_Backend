@@ -418,11 +418,13 @@ public sealed class AdminServicesTests
 
         // Reassign verifier sets CandidatePoolSize = null to satisfy DB check constraint
         req.Status = HandoverRequestStatus.Pending_Legal;
+        var verifier1 = new User { UserId = 40, FullName = "Verifier One", Email = "v1@test.dev" };
         var pendingVerification = new LegalVerification
         {
             VerificationId = 90,
             RequestId = 1,
             VerifierId = 40,
+            Verifier = verifier1,
             Status = LegalVerificationStatus.Pending,
             AssignmentMethod = VerifierAssignmentMethod.SystemRandom,
             CandidatePoolSize = 2,
@@ -432,6 +434,13 @@ public sealed class AdminServicesTests
         req.LegalVerifications.Add(pendingVerification);
         verifications.Candidates.Add(new VerifierCandidateSnapshot(
             41, "Verifier 2", "v2@test.dev", UserStatus.Active, null, true, false, 0, true));
+
+        var detailWithVerifier = await sut.GetCaseDetailAsync(1);
+        Assert.Equal(40, detailWithVerifier.CurrentVerifierId);
+        Assert.Equal("Verifier One", detailWithVerifier.CurrentVerifierName);
+        var reviewSummary = Assert.Single(detailWithVerifier.Reviews);
+        Assert.Equal(40, reviewSummary.VerifierId);
+        Assert.Equal("Verifier One", reviewSummary.VerifierName);
 
         var reassignedVerifier = await sut.ReassignVerifierAsync(1, new AdminReassignVerifierRequest("Verifier overloaded"));
         Assert.Equal("Pending_Legal", reassignedVerifier.Status);
@@ -504,6 +513,89 @@ public sealed class AdminServicesTests
         var detail = await auditSvc.GetAuditLogAsync(100);
         Assert.Equal(100, detail.LogId);
         Assert.Equal("Bob", detail.EntityName);
+    }
+
+    [Fact]
+    public async Task RuntimePolicyProvider_ResolvesNewestOverridesAndValidatesActiveKek()
+    {
+        var clock = new FakeClock();
+        var govRepo = new InMemoryAdminGovRepo();
+        var handoverOptions = Options.Create(new HandoverOptions
+        {
+            ExecutorAcceptSlaDays = 7,
+            ExecutorMaxActiveCases = 10,
+            LegalMaxActiveCases = 10,
+            CoolingOffHours = 0,
+        });
+        var polOptions = Options.Create(HandoverTestOptions.DefaultPol);
+        var key1 = Convert.ToBase64String(Enumerable.Repeat((byte)1, EncryptionOptions.KeyBytes).ToArray());
+        var key2 = Convert.ToBase64String(Enumerable.Repeat((byte)2, EncryptionOptions.KeyBytes).ToArray());
+        var encOptions = Options.Create(new EncryptionOptions
+        {
+            CurrentKekVersion = 1,
+            Keks = new Dictionary<string, string> { ["1"] = key1, ["2"] = key2 },
+        });
+        var encryption = new EncryptionService(encOptions);
+
+        var provider = new RuntimePolicyProvider(govRepo, handoverOptions, polOptions, encOptions);
+
+        // Fallback to static options when SystemSettings is empty
+        var initialHandover = await provider.GetHandoverPolicyAsync();
+        Assert.Equal(0, initialHandover.CoolingOffHours);
+        Assert.Equal(7, initialHandover.ExecutorAcceptSlaDays);
+
+        // DeadManSwitch policy overrides defaults
+        govRepo.Settings.Add(new SystemSetting
+        {
+            Key = AdminGovernanceService.DeadManSwitchPolicyKey,
+            Value = "{\"defaultFrequencyDays\":45,\"defaultGracePeriodDays\":15,\"reminderBeforeDays\":4,\"executorAcceptSlaDays\":5,\"coolingOffHours\":12}",
+            UpdatedAt = clock.UtcNow,
+        });
+        var afterDms = await provider.GetHandoverPolicyAsync();
+        Assert.Equal(12, afterDms.CoolingOffHours);
+        Assert.Equal(5, afterDms.ExecutorAcceptSlaDays);
+
+        // Newer individual key wins over older DeadManSwitch JSON
+        govRepo.Settings.Add(new SystemSetting
+        {
+            Key = "handover.coolingOffHours",
+            Value = "36",
+            UpdatedAt = clock.UtcNow.AddMinutes(5),
+        });
+        Assert.Equal(36, (await provider.GetHandoverPolicyAsync()).CoolingOffHours);
+        Assert.Equal(36, (await provider.GetDeadManSwitchPolicyAsync()).CoolingOffHours);
+
+        // EncryptionService encrypts under runtime KEK version while still decrypting prior versions
+        var envelopeV1 = encryption.Encrypt("secret"u8, 10, "test", kekVersion: 1);
+        var envelopeV2 = encryption.Encrypt("secret"u8, 10, "test", kekVersion: 2);
+        Assert.Equal((byte)1, envelopeV1[1]);
+        Assert.Equal((byte)2, envelopeV2[1]);
+        Assert.Equal("secret"u8.ToArray(), encryption.Decrypt(envelopeV1, 10, "test"));
+        Assert.Equal("secret"u8.ToArray(), encryption.Decrypt(envelopeV2, 10, "test"));
+
+        // AdminGovernanceService rejects unconfigured KEK versions
+        var tx = new FakeTransactionManager();
+        var govSvc = new AdminGovernanceService(
+            govRepo,
+            new InMemoryAdminHandoverRepo(new FakeHandoverRequestRepository(() => tx.SaveChangesCallCount)),
+            new MockSignatureService(clock),
+            new FakeAuditService(),
+            tx,
+            new FakeCurrentUser { UserId = 1, Roles = [RoleNames.Admin] },
+            clock,
+            encOptions,
+            polOptions,
+            handoverOptions,
+            encryption,
+            provider);
+
+        var kekEx = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            govSvc.UpdateEncryptionPolicyAsync(new EncryptionPolicyDto(99, 30, true)));
+        Assert.Equal("INVALID_KEK_VERSION", kekEx.Code);
+
+        var validUpdate = await govSvc.UpdateEncryptionPolicyAsync(new EncryptionPolicyDto(2, 30, true));
+        Assert.Equal(2, validUpdate.ActiveKekVersion);
+        Assert.Equal(2, (await provider.GetEncryptionPolicyAsync()).ActiveKekVersion);
     }
 
     private sealed class RecordingRealtimeNotifier : IHandoverRealtimeNotifier

@@ -510,4 +510,35 @@ public sealed class AdminGovernanceIntegrationTests : AdminIntegrationTestBase
         Assert.Equal(0, await WithDbAsync(db => db.IntegrationSettings.CountAsync()));
         Assert.Empty(await AuditsAsync(AuditActions.AdminIntegrationChecked));
     }
+
+    [Fact]
+    public async Task Given_RuntimeSettings_When_CoolingOffOrKekUpdated_Then_EnforcedByRuntimeWorkflows()
+    {
+        var (_, adminToken) = await SeedAdminAsync();
+        var verifier = await SeedAndLoginAsync("Verifier", "ver", RoleNames.LegalVerifier);
+        var setup = await OpenDraftCaseAsync();
+        await SubmitForLegalAsync(setup);
+
+        // Set runtime cooling-off = 12 hours via Admin setting
+        await AssertStatusAsync(
+            await PutJsonAsync($"{Base}/settings/handover.coolingOffHours", new { value = "12" }, adminToken),
+            HttpStatusCode.OK);
+
+        // Unconfigured KEK version is rejected cleanly
+        await AssertProblemAsync(
+            await PutJsonAsync($"{Base}/settings/encryption", new { activeKekVersion = 99, keyRotationDays = 30, enforceAtRestEncryption = true }, adminToken),
+            422,
+            "INVALID_KEK_VERSION");
+
+        // Approve the case without auto-release, then verify runtime cooling-off blocks immediate release
+        await ApproveAndReleaseAsync(setup, [verifier], release: false);
+
+        var blocked = await PostJsonAsync($"/api/v1/executor/cases/{setup.CaseId}/release", new { note = "too early" }, setup.ExecutorToken);
+        await AssertProblemAsync(blocked, 409, "COOLING_OFF_ACTIVE");
+
+        Time.Advance(TimeSpan.FromHours(13));
+        var execToken = await LoginTokenAsync(setup.Executor.Email);
+        var released = await PostJsonAsync($"/api/v1/executor/cases/{setup.CaseId}/release", new { note = "after cooling off" }, execToken);
+        await AssertStatusAsync(released, HttpStatusCode.OK);
+    }
 }

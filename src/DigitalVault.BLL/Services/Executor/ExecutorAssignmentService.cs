@@ -31,6 +31,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
     private readonly ICurrentUser _currentUser;
     private readonly IClock _clock;
     private readonly HandoverOptions _options;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public ExecutorAssignmentService(
         IExecutorAssignmentRepository assignments,
@@ -43,7 +44,8 @@ public sealed class ExecutorAssignmentService : IExecutorService
         IEmailDispatcher emailDispatcher,
         ICurrentUser currentUser,
         IClock clock,
-        IOptions<HandoverOptions> options)
+        IOptions<HandoverOptions> options,
+        IRuntimePolicyProvider? policies = null)
     {
         _assignments = assignments;
         _vaults = vaults;
@@ -56,6 +58,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
         _currentUser = currentUser;
         _clock = clock;
         _options = options.Value;
+        _policies = policies;
     }
 
     public async Task<PagedResult<EligibleExecutorDto>> GetEligibleExecutorsAsync(
@@ -70,8 +73,9 @@ public sealed class ExecutorAssignmentService : IExecutorService
                 ?? throw new NotFoundException("The requested vault was not found.");
         }
 
+        var policy = await GetPolicyAsync(ct);
         var rows = await _assignments.GetEligibleExecutorsPageAsync(
-            actorId, vaultId, _options.ExecutorMaxActiveCases, _clock.UtcNow, search, page, pageSize, ct);
+            actorId, vaultId, policy.ExecutorMaxActiveCases, _clock.UtcNow, search, page, pageSize, ct);
 
         var items = rows.Items.Select(r => new EligibleExecutorDto(r.UserId, r.FullName)).ToList();
         return new PagedResult<EligibleExecutorDto>(items, page, pageSize, rows.TotalCount);
@@ -96,8 +100,9 @@ public sealed class ExecutorAssignmentService : IExecutorService
                     "VAULT_INVALID_STATE");
             }
 
+            var policy = await GetPolicyAsync(token);
             var candidate = await _assignments.GetCandidateSnapshotAsync(request.ExecutorUserId, vaultId, now, token);
-            ExecutorEligibilityRules.EnsureEligible(candidate, _options.ExecutorMaxActiveCases, now);
+            ExecutorEligibilityRules.EnsureEligible(candidate, policy.ExecutorMaxActiveCases, now);
 
             var existingOpen = await _assignments.GetOpenByVaultAsync(vaultId, token);
             if (existingOpen is not null)
@@ -118,7 +123,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
                 CandidatePoolSize = null,
                 AssignedByUserId = actorId,
                 AssignedAt = now,
-                AcceptDeadline = now.AddDays(_options.ExecutorAcceptSlaDays),
+                AcceptDeadline = now.AddDays(policy.ExecutorAcceptSlaDays),
             };
 
             _assignments.Add(assignment);
@@ -302,7 +307,8 @@ public sealed class ExecutorAssignmentService : IExecutorService
             var adjusted = snapshot is not null && snapshot.HasOpenAssignmentOnVault && snapshot.OpenAssignmentCount > 0
                 ? snapshot with { OpenAssignmentCount = snapshot.OpenAssignmentCount - 1 }
                 : snapshot;
-            ExecutorEligibilityRules.EnsureEligible(adjusted, _options.ExecutorMaxActiveCases, now);
+            var policy = await GetPolicyAsync(token);
+            ExecutorEligibilityRules.EnsureEligible(adjusted, policy.ExecutorMaxActiveCases, now);
 
             assignment.Status = ExecutorAssignmentStatus.Active;
             assignment.RespondedAt = now;
@@ -486,6 +492,15 @@ public sealed class ExecutorAssignmentService : IExecutorService
 
         return processed;
     }
+
+    private Task<EffectiveHandoverPolicy> GetPolicyAsync(CancellationToken ct)
+        => _policies is not null
+            ? _policies.GetHandoverPolicyAsync(ct)
+            : Task.FromResult(new EffectiveHandoverPolicy(
+                _options.ExecutorAcceptSlaDays,
+                _options.ExecutorMaxActiveCases,
+                _options.LegalMaxActiveCases,
+                _options.CoolingOffHours));
 
     private int RequireUserId()
         => _currentUser.UserId ?? throw new ForbiddenException("Authenticated user context is missing.");

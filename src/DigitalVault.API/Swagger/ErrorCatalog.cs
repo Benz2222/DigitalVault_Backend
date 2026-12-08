@@ -102,6 +102,8 @@ public static class ErrorCatalog
         ["Admin.ReassignExecutor"] = Errors("409 HANDOVER_INVALID_STATE", "422 EXECUTOR_NOT_ELIGIBLE NO_ELIGIBLE_EXECUTOR"),
         ["Admin.ReassignVerifier"] = Errors("409 HANDOVER_INVALID_STATE", "422 NO_ELIGIBLE_LEGAL_VERIFIER"),
         ["Admin.CancelCase"] = Errors("409 HANDOVER_INVALID_STATE"),
+        ["Admin.UpsertSetting"] = Errors("422 INVALID_KEK_VERSION"),
+        ["Admin.UpdateEncryptionPolicy"] = Errors("422 INVALID_KEK_VERSION"),
         ["Admin.ResolveSecurityAlert"] = Errors("409 ALERT_ALREADY_RESOLVED"),
     };
 }

@@ -48,6 +48,7 @@ public sealed class HandoverService : IHandoverService
     private readonly IClock _clock;
     private readonly HandoverOptions _handoverOptions;
     private readonly IHandoverRealtimeNotifier _realtime;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public HandoverService(
         IHandoverRequestRepository handoverRequests,
@@ -69,7 +70,8 @@ public sealed class HandoverService : IHandoverService
         IRandomProvider random,
         IClock clock,
         IOptions<HandoverOptions> handoverOptions,
-        IHandoverRealtimeNotifier? realtime = null)
+        IHandoverRealtimeNotifier? realtime = null,
+        IRuntimePolicyProvider? policies = null)
     {
         _handoverRequests = handoverRequests;
         _vaults = vaults;
@@ -91,6 +93,7 @@ public sealed class HandoverService : IHandoverService
         _clock = clock;
         _handoverOptions = handoverOptions.Value;
         _realtime = realtime ?? NullHandoverRealtimeNotifier.Instance;
+        _policies = policies;
     }
 
     public async Task<HandoverCaseSummaryDto> OpenByExecutorAsync(int assignmentId, CancellationToken ct = default)
@@ -298,6 +301,8 @@ public sealed class HandoverService : IHandoverService
             .Select(h => h.ToTimelineDto(maskVerifierIdentity: false))
             .ToList();
 
+        var (currentVerifierId, currentVerifierName) = handover.LegalVerifications.ResolveCurrentVerifier();
+
         return new HandoverCaseDetailDto(
             handover.RequestId,
             handover.CaseNumber,
@@ -324,7 +329,9 @@ public sealed class HandoverService : IHandoverService
             assets,
             documents,
             reviews,
-            timeline);
+            timeline,
+            currentVerifierId,
+            currentVerifierName);
     }
 
     public async Task<HandoverCaseSummaryDto> AcceptCaseAsync(int caseId, CancellationToken ct = default)
@@ -476,10 +483,11 @@ public sealed class HandoverService : IHandoverService
 
             if (replacement is not null)
             {
+                var policy = await GetHandoverPolicyAsync(token);
                 var nextStatus = HandoverStateMachine.EnsureCanTransition(fromStatus, HandoverAction.ExecutorDeclineReassign);
                 handover.Status = nextStatus;
                 handover.ExecutorId = replacement.ExecutorId;
-                handover.ExecutorAcceptDeadline = replacement.AcceptDeadline ?? now.AddDays(_handoverOptions.ExecutorAcceptSlaDays);
+                handover.ExecutorAcceptDeadline = replacement.AcceptDeadline ?? now.AddDays(policy.ExecutorAcceptSlaDays);
 
                 _handoverRequests.AddStatusHistory(new HandoverStatusHistory
                 {
@@ -805,7 +813,8 @@ public sealed class HandoverService : IHandoverService
 
             HandoverStateMachine.EnsureCanTransition(handover.Status, HandoverAction.ReleaseGrants);
 
-            if (_handoverOptions.CoolingOffHours > 0)
+            var coolingOffHours = (await GetHandoverPolicyAsync(token)).CoolingOffHours;
+            if (coolingOffHours > 0)
             {
                 var approvedVerification = handover.LegalVerifications
                     .Where(v => v.Status == LegalVerificationStatus.Approved && v.ReviewedAt is not null)
@@ -814,7 +823,7 @@ public sealed class HandoverService : IHandoverService
 
                 if (approvedVerification?.ReviewedAt is DateTime approvedAt)
                 {
-                    var releaseAvailableAt = approvedAt.AddHours(_handoverOptions.CoolingOffHours);
+                    var releaseAvailableAt = approvedAt.AddHours(coolingOffHours);
                     if (now < releaseAvailableAt)
                     {
                         throw new ConflictException(
@@ -915,10 +924,11 @@ public sealed class HandoverService : IHandoverService
 
                 if (replacement is not null)
                 {
+                    var policy = await GetHandoverPolicyAsync(token);
                     var nextStatus = HandoverStateMachine.EnsureCanTransition(fromStatus, HandoverAction.ExecutorTimeoutReassign);
                     handover.Status = nextStatus;
                     handover.ExecutorId = replacement.ExecutorId;
-                    handover.ExecutorAcceptDeadline = replacement.AcceptDeadline ?? now.AddDays(_handoverOptions.ExecutorAcceptSlaDays);
+                    handover.ExecutorAcceptDeadline = replacement.AcceptDeadline ?? now.AddDays(policy.ExecutorAcceptSlaDays);
 
                     _handoverRequests.AddStatusHistory(new HandoverStatusHistory
                     {
@@ -1089,8 +1099,11 @@ public sealed class HandoverService : IHandoverService
                 }
             }
 
+            var kekVersion = _policies is not null
+                ? (int?)(await _policies.GetEncryptionPolicyAsync(token)).ActiveKekVersion
+                : null;
             var storageKey = $"hc/{caseId}/{Guid.NewGuid():N}";
-            var encryptedBytes = _encryption.Encrypt(validated.Content, actorId, DocumentEncryptionPurpose);
+            var encryptedBytes = _encryption.Encrypt(validated.Content, actorId, DocumentEncryptionPurpose, kekVersion);
             _files.Add(storageKey, encryptedBytes);
 
             var maxRound = await _legalVerifications.GetMaxRoundAsync(caseId, token);
@@ -1126,12 +1139,22 @@ public sealed class HandoverService : IHandoverService
     private async Task EnsureExecutorStillEligibleAsync(
         int actorId, int vaultId, DateTime now, CancellationToken ct)
     {
+        var policy = await GetHandoverPolicyAsync(ct);
         var snapshot = await _assignments.GetCandidateSnapshotAsync(actorId, vaultId, now, ct);
         var adjusted = snapshot is not null && snapshot.HasOpenAssignmentOnVault && snapshot.OpenAssignmentCount > 0
             ? snapshot with { OpenAssignmentCount = snapshot.OpenAssignmentCount - 1 }
             : snapshot;
-        ExecutorEligibilityRules.EnsureEligible(adjusted, _handoverOptions.ExecutorMaxActiveCases, now);
+        ExecutorEligibilityRules.EnsureEligible(adjusted, policy.ExecutorMaxActiveCases, now);
     }
+
+    private Task<EffectiveHandoverPolicy> GetHandoverPolicyAsync(CancellationToken ct)
+        => _policies is not null
+            ? _policies.GetHandoverPolicyAsync(ct)
+            : Task.FromResult(new EffectiveHandoverPolicy(
+                _handoverOptions.ExecutorAcceptSlaDays,
+                _handoverOptions.ExecutorMaxActiveCases,
+                _handoverOptions.LegalMaxActiveCases,
+                _handoverOptions.CoolingOffHours));
 
     private async Task<string> GenerateUniqueCaseNumberAsync(DateTime now, CancellationToken ct)
     {

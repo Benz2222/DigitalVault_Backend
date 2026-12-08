@@ -83,7 +83,27 @@ internal static class HandoverMapping
             verification.SubmissionNote,
             verification.Comment,
             verification.SubmittedAt,
-            verification.ReviewedAt);
+            verification.ReviewedAt,
+            verification.VerifierId,
+            verification.Verifier?.FullName);
+
+    public static (int? VerifierId, string? VerifierName) ResolveCurrentVerifier(
+        this IEnumerable<LegalVerification> verifications)
+    {
+        var current = verifications
+            .Where(v => v.Status == LegalVerificationStatus.Pending)
+            .OrderByDescending(v => v.Round)
+            .ThenByDescending(v => v.VerificationId)
+            .FirstOrDefault()
+            ?? verifications
+                .OrderByDescending(v => v.Round)
+                .ThenByDescending(v => v.VerificationId)
+                .FirstOrDefault();
+
+        return current is null
+            ? (null, null)
+            : (current.VerifierId, current.Verifier?.FullName);
+    }
 
     public static CaseTimelineEntryDto ToTimelineDto(
         this HandoverStatusHistory history,

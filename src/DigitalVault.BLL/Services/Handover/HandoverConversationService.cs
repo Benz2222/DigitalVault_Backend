@@ -35,6 +35,7 @@ public sealed class HandoverConversationService : IHandoverConversationService
     private readonly ICurrentUser _currentUser;
     private readonly IClock _clock;
     private readonly IHandoverRealtimeNotifier _realtime;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public HandoverConversationService(
         IHandoverRequestRepository handoverRequests,
@@ -49,7 +50,8 @@ public sealed class HandoverConversationService : IHandoverConversationService
         IEmailDispatcher emailDispatcher,
         ICurrentUser currentUser,
         IClock clock,
-        IHandoverRealtimeNotifier? realtime = null)
+        IHandoverRealtimeNotifier? realtime = null,
+        IRuntimePolicyProvider? policies = null)
     {
         _handoverRequests = handoverRequests;
         _conversations = conversations;
@@ -64,6 +66,7 @@ public sealed class HandoverConversationService : IHandoverConversationService
         _currentUser = currentUser;
         _clock = clock;
         _realtime = realtime ?? NullHandoverRealtimeNotifier.Instance;
+        _policies = policies;
     }
 
     public async Task EnsureCanJoinConversationAsync(int caseId, CancellationToken ct = default)
@@ -146,8 +149,11 @@ public sealed class HandoverConversationService : IHandoverConversationService
             HandoverDocument? doc = null;
             if (validatedFile is not null)
             {
+                var kekVersion = _policies is not null
+                    ? (int?)(await _policies.GetEncryptionPolicyAsync(token)).ActiveKekVersion
+                    : null;
                 var storageKey = $"hc/{caseId}/{Guid.NewGuid():N}";
-                var encryptedBytes = _encryption.Encrypt(validatedFile.Content, actorId, DocumentEncryptionPurpose);
+                var encryptedBytes = _encryption.Encrypt(validatedFile.Content, actorId, DocumentEncryptionPurpose, kekVersion);
                 _files.Add(storageKey, encryptedBytes);
 
                 var maxRound = await _legalVerifications.GetMaxRoundAsync(caseId, token);

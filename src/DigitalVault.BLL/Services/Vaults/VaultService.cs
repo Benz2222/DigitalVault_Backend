@@ -26,6 +26,7 @@ public sealed class VaultService : IVaultService
     private readonly ITransactionManager _tx;
     private readonly ICurrentUser _currentUser;
     private readonly IClock _clock;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public VaultService(
         IVaultRepository vaults,
@@ -37,7 +38,8 @@ public sealed class VaultService : IVaultService
         IAuditService audit,
         ITransactionManager tx,
         ICurrentUser currentUser,
-        IClock clock)
+        IClock clock,
+        IRuntimePolicyProvider? policies = null)
     {
         _vaults = vaults;
         _assets = assets;
@@ -49,6 +51,7 @@ public sealed class VaultService : IVaultService
         _tx = tx;
         _currentUser = currentUser;
         _clock = clock;
+        _policies = policies;
     }
 
     public async Task<PagedResult<VaultDto>> ListAsync(string? status, int page, int pageSize, CancellationToken ct = default)
@@ -140,8 +143,11 @@ public sealed class VaultService : IVaultService
             else
             {
                 // A vault has no data key of its own: the KEK-based service encrypts it, bound to the owner and this vault.
+                var kekVersion = _policies is not null
+                    ? (int?)(await _policies.GetEncryptionPolicyAsync(token)).ActiveKekVersion
+                    : null;
                 var plaintext = Encoding.UTF8.GetBytes(request.Instructions!);
-                vault.HandoverInstructionsEncrypted = _encryption.Encrypt(plaintext, ownerId, InstructionsPurpose(vault.VaultId));
+                vault.HandoverInstructionsEncrypted = _encryption.Encrypt(plaintext, ownerId, InstructionsPurpose(vault.VaultId), kekVersion);
                 CryptographicOperations.ZeroMemory(plaintext);
             }
 
