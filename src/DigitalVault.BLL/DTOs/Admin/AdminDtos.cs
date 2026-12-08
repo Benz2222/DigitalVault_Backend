@@ -154,4 +154,5 @@ public sealed record AdminAuditLogDto(
     string? EntityType,
     int? EntityId,
     string Result,
-    string? IpAddress);
+    string? IpAddress,
+    string? EntityName = null);

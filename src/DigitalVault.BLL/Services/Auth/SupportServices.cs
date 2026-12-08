@@ -115,6 +115,7 @@ public static class AuditActions
     public const string AdminRolesChanged = "Admin.RolesChanged";
     public const string AdminUserLocked = "Admin.UserLocked";
     public const string AdminUserUnlocked = "Admin.UserUnlocked";
+    public const string AdminUserDeleted = "Admin.UserDeleted";
     public const string AdminProfessionalProfileUpdated = "Admin.ProfessionalProfileUpdated";
     public const string AdminSettingChanged = "Admin.SettingChanged";
     public const string AdminCaseReassigned = "Admin.CaseReassigned";

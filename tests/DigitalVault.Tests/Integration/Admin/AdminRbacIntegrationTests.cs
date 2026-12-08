@@ -13,6 +13,7 @@ public sealed class AdminRbacIntegrationTests : AdminIntegrationTestBase
         (HttpMethod.Get, "users"),
         (HttpMethod.Get, "users/1"),
         (HttpMethod.Post, "users"),
+        (HttpMethod.Delete, "users/1"),
         (HttpMethod.Put, "users/1/roles"),
         (HttpMethod.Post, "users/1/lock"),
         (HttpMethod.Post, "users/1/unlock"),

@@ -97,6 +97,7 @@ public static class ErrorCatalog
         // ---- admin
         ["Admin.CreateUser"] = Doc(201, "409 EMAIL_ALREADY_EXISTS DUPLICATE_DATA"),
         ["Admin.UpdateUser"] = Errors("409 EMAIL_ALREADY_EXISTS DUPLICATE_DATA"),
+        ["Admin.DeleteUser"] = Doc(204, "422 CANNOT_DELETE_SELF"),
         ["Admin.ResetUserPassword"] = Doc(204, "409 USER_NOT_ACTIVE"),
         ["Admin.UpdateRoles"] = Errors("422 CANNOT_REMOVE_OWN_ADMIN_ROLE"),
         ["Admin.LockUser"] = Errors("422 CANNOT_LOCK_SELF"),
