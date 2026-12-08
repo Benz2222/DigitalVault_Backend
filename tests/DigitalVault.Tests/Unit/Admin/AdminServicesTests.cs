@@ -151,6 +151,108 @@ public sealed class AdminServicesTests
     }
 
     [Fact]
+    public async Task UnlockUserAsync_NonLockedUser_ThrowsConflictAndPreservesStatus()
+    {
+        var clock = new FakeClock();
+        var tx = new FakeTransactionManager();
+        var currentUser = new FakeCurrentUser { UserId = 1, Roles = [RoleNames.Admin] };
+        var usersRepo = new InMemoryAdminUserRepo();
+        var pending = usersRepo.SeedUser(2, "pending@digitalvault.dev", RoleNames.Owner);
+        pending.Status = UserStatus.PendingVerification;
+        var active = usersRepo.SeedUser(3, "active@digitalvault.dev", RoleNames.Owner);
+        active.Status = UserStatus.Active;
+
+        var sut = new AdminUserService(
+            usersRepo,
+            new InMemoryBasicUserRepo(usersRepo),
+            new OtpService(new FakeOtpChallengeRepository(() => clock.UtcNow), new FakeRandomProvider(0), Options.Create(HandoverTestOptions.DefaultOtp)),
+            new SessionIssuer(new StubTokenService(), new InMemoryRefreshTokenRepo(), currentUser),
+            new FakeAuditService(),
+            tx,
+            new FakeEmailDispatcher(),
+            currentUser,
+            clock,
+            Options.Create(HandoverTestOptions.DefaultHandover));
+
+        var pendingEx = await Assert.ThrowsAsync<ConflictException>(() => sut.UnlockUserAsync(pending.UserId));
+        Assert.Equal("USER_NOT_LOCKED", pendingEx.Code);
+        Assert.Equal(UserStatus.PendingVerification, pending.Status);
+
+        var activeEx = await Assert.ThrowsAsync<ConflictException>(() => sut.UnlockUserAsync(active.UserId));
+        Assert.Equal("USER_NOT_LOCKED", activeEx.Code);
+        Assert.Equal(UserStatus.Active, active.Status);
+    }
+
+    [Fact]
+    public async Task UpdateUserAsync_AndResetUserPasswordAsync_BehaveCorrectly()
+    {
+        var clock = new FakeClock();
+        var tx = new FakeTransactionManager();
+        var currentUser = new FakeCurrentUser { UserId = 1, Roles = [RoleNames.Admin] };
+        var usersRepo = new InMemoryAdminUserRepo();
+        var target = usersRepo.SeedUser(2, "old.user@digitalvault.dev", RoleNames.Owner);
+        var other = usersRepo.SeedUser(3, "other.user@digitalvault.dev", RoleNames.Owner);
+        var pending = usersRepo.SeedUser(4, "pending.user@digitalvault.dev", RoleNames.Owner);
+        pending.Status = UserStatus.PendingVerification;
+
+        var refreshRepo = new InMemoryRefreshTokenRepo();
+        var initialStamp = target.SecurityStamp;
+        refreshRepo.Tokens.Add(new RefreshToken
+        {
+            UserId = target.UserId,
+            TokenHash = "tok-1",
+            FamilyId = Guid.NewGuid(),
+            ExpiresAt = clock.UtcNow.AddDays(7),
+            SecurityStamp = initialStamp,
+        });
+
+        var otpRepo = new FakeOtpChallengeRepository(() => clock.UtcNow);
+        var otp = new OtpService(otpRepo, new FakeRandomProvider(456789), Options.Create(HandoverTestOptions.DefaultOtp));
+        var sessions = new SessionIssuer(new StubTokenService(), refreshRepo, currentUser);
+        var audit = new FakeAuditService();
+        var emails = new FakeEmailDispatcher();
+
+        var sut = new AdminUserService(
+            usersRepo,
+            new InMemoryBasicUserRepo(usersRepo),
+            otp,
+            sessions,
+            audit,
+            tx,
+            emails,
+            currentUser,
+            clock,
+            Options.Create(HandoverTestOptions.DefaultHandover));
+
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            sut.UpdateUserAsync(999, new UpdateAdminUserRequest("Missing", "missing@digitalvault.dev")));
+
+        var dupEx = await Assert.ThrowsAsync<ConflictException>(() =>
+            sut.UpdateUserAsync(target.UserId, new UpdateAdminUserRequest("Target User", other.Email)));
+        Assert.Equal("EMAIL_ALREADY_EXISTS", dupEx.Code);
+
+        var updated = await sut.UpdateUserAsync(
+            target.UserId, new UpdateAdminUserRequest("  New Name  ", "  NEW.USER@DigitalVault.Dev "));
+        Assert.Equal("New Name", updated.FullName);
+        Assert.Equal("new.user@digitalvault.dev", updated.Email);
+        Assert.NotEqual(initialStamp, target.SecurityStamp);
+        Assert.All(refreshRepo.Tokens, t => Assert.Equal(RefreshTokenRevokedReason.AdminRevoked, t.RevokedReason));
+        Assert.Contains(audit.Entries, e => e.Action == AuditActions.AdminUserUpdated && e.EntityId == target.UserId);
+
+        await Assert.ThrowsAsync<NotFoundException>(() => sut.ResetUserPasswordAsync(999));
+
+        var inactiveEx = await Assert.ThrowsAsync<ConflictException>(() => sut.ResetUserPasswordAsync(pending.UserId));
+        Assert.Equal("USER_NOT_ACTIVE", inactiveEx.Code);
+        Assert.Empty(emails.Enqueued);
+
+        await sut.ResetUserPasswordAsync(target.UserId);
+        Assert.Single(otpRepo.Challenges, c => c.UserId == target.UserId && c.Purpose == OtpPurpose.PasswordReset);
+        var sentMail = Assert.Single(emails.Enqueued);
+        Assert.Equal("new.user@digitalvault.dev", sentMail.ToAddress);
+        Assert.Contains(audit.Entries, e => e.Action == AuditActions.AdminPasswordResetRequested && e.EntityId == target.UserId);
+    }
+
+    [Fact]
     public async Task AdminHandoverService_MasksSecrets_ReassignsAndCancelsWithSignalR()
     {
         var clock = new FakeClock();
@@ -259,6 +361,30 @@ public sealed class AdminServicesTests
         Assert.Equal(21, reassigned.ExecutorId);
         Assert.Equal(ExecutorAssignmentStatus.Replaced, oldAssignment.Status);
 
+        // Reassign verifier sets CandidatePoolSize = null to satisfy DB check constraint
+        req.Status = HandoverRequestStatus.Pending_Legal;
+        var pendingVerification = new LegalVerification
+        {
+            VerificationId = 90,
+            RequestId = 1,
+            VerifierId = 40,
+            Status = LegalVerificationStatus.Pending,
+            AssignmentMethod = VerifierAssignmentMethod.SystemRandom,
+            CandidatePoolSize = 2,
+            SubmittedAt = clock.UtcNow.AddHours(-2),
+        };
+        verifications.Verifications.Add(pendingVerification);
+        req.LegalVerifications.Add(pendingVerification);
+        verifications.Candidates.Add(new VerifierCandidateSnapshot(
+            41, "Verifier 2", "v2@test.dev", UserStatus.Active, null, true, false, 0, true));
+
+        var reassignedVerifier = await sut.ReassignVerifierAsync(1, new AdminReassignVerifierRequest("Verifier overloaded"));
+        Assert.Equal("Pending_Legal", reassignedVerifier.Status);
+        var pendingVer = Assert.Single(req.LegalVerifications);
+        Assert.Equal(41, pendingVer.VerifierId);
+        Assert.Equal(VerifierAssignmentMethod.AdminReassigned, pendingVer.AssignmentMethod);
+        Assert.Null(pendingVer.CandidatePoolSize);
+
         // Move to Approved + In_Progress then Admin cancels -> revokes grants & resets Vault Active
         req.Status = HandoverRequestStatus.Approved;
         var cancelled = await sut.CancelCaseAsync(1, new AdminCancelCaseRequest("Court stay order"));
@@ -275,6 +401,7 @@ public sealed class AdminServicesTests
         var tx = new FakeTransactionManager();
         var currentUser = new FakeCurrentUser { UserId = 1, Roles = [RoleNames.Admin] };
         var govRepo = new InMemoryAdminGovRepo();
+        govRepo.Users[1] = new User { UserId = 1, FullName = "Sys Admin", Email = "admin@test.dev" };
         govRepo.Spikes[(AuditActions.LoginFailed, AuditResults.Failure)] = [new AuditSpikeCandidate(22, null, 7)];
         govRepo.Spikes[(AuditActions.DocumentDownloaded, AuditResults.Success)] = [new AuditSpikeCandidate(33, null, 25)];
         govRepo.AuditRows.Add(new AdminAuditLogRow(100, 22, "Bob", "bob@test.dev", clock.UtcNow, AuditActions.LoginFailed, "User", 22, AuditResults.Failure, "1.2.3.4"));
@@ -309,6 +436,7 @@ public sealed class AdminServicesTests
         var alert = Assert.Single(govRepo.Alerts, a => a.RuleCode == "BRUTE_FORCE_LOGIN");
         var resolved = await sut.ResolveSecurityAlertAsync(alert.AlertId, new ResolveSecurityAlertRequest("Password reset verified."));
         Assert.Equal("Resolved", resolved.Status);
+        Assert.Equal("Sys Admin", resolved.ResolvedByName);
 
         var check = await sut.CheckIntegrationAsync("digital-signature");
         Assert.True(check.Healthy);
@@ -453,6 +581,7 @@ public sealed class AdminServicesTests
 
     private sealed class InMemoryAdminGovRepo : IAdminGovernanceRepository
     {
+        public Dictionary<int, User> Users { get; } = [];
         public List<SystemSetting> Settings { get; } = [];
         public List<SecurityAlert> Alerts { get; } = [];
         public List<IntegrationSetting> Integrations { get; } = [];
@@ -469,6 +598,16 @@ public sealed class AdminServicesTests
             => Task.FromResult(new PagedRows<SecurityAlert>(Alerts.ToList(), Alerts.Count));
         public Task<SecurityAlert?> GetAlertByIdAsync(long alertId, CancellationToken ct = default)
             => Task.FromResult(Alerts.FirstOrDefault(a => a.AlertId == alertId));
+        public Task LoadAlertResolverAsync(SecurityAlert alert, CancellationToken ct = default)
+        {
+            if (alert.ResolvedBy.HasValue && alert.ResolvedByNavigation is null
+                && Users.TryGetValue(alert.ResolvedBy.Value, out var resolver))
+            {
+                alert.ResolvedByNavigation = resolver;
+            }
+
+            return Task.CompletedTask;
+        }
         public Task<bool> HasOpenAlertAsync(string ruleCode, int? userId, int? vaultId, CancellationToken ct = default)
             => Task.FromResult(Alerts.Any(a => a.RuleCode == ruleCode && a.Status == SecurityAlertStatus.Open && a.UserId == userId && a.VaultId == vaultId));
         public void AddAlert(SecurityAlert alert)

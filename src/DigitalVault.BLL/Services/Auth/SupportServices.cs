@@ -110,6 +110,8 @@ public static class AuditActions
 
     // Admin governance & intervention
     public const string AdminUserCreated = "Admin.UserCreated";
+    public const string AdminUserUpdated = "Admin.UserUpdated";
+    public const string AdminPasswordResetRequested = "Admin.PasswordResetRequested";
     public const string AdminRolesChanged = "Admin.RolesChanged";
     public const string AdminUserLocked = "Admin.UserLocked";
     public const string AdminUserUnlocked = "Admin.UserUnlocked";

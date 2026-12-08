@@ -26,6 +26,15 @@ public sealed class CreateAdminUserRequestValidator : AbstractValidator<CreateAd
     }
 }
 
+public sealed class UpdateAdminUserRequestValidator : AbstractValidator<UpdateAdminUserRequest>
+{
+    public UpdateAdminUserRequestValidator()
+    {
+        RuleFor(x => x.FullName).NotEmpty().MaximumLength(100);
+        RuleFor(x => x.Email).NotEmpty().MaximumLength(150).EmailAddress();
+    }
+}
+
 public sealed class UpdateUserRolesRequestValidator : AbstractValidator<UpdateUserRolesRequest>
 {
     public UpdateUserRolesRequestValidator()

@@ -62,6 +62,14 @@ internal sealed class AdminGovernanceRepository : IAdminGovernanceRepository
             .Include(a => a.ResolvedByNavigation)
             .FirstOrDefaultAsync(a => a.AlertId == alertId, ct);
 
+    public async Task LoadAlertResolverAsync(SecurityAlert alert, CancellationToken ct = default)
+    {
+        if (alert.ResolvedBy.HasValue && alert.ResolvedByNavigation is null)
+        {
+            await _context.Entry(alert).Reference(a => a.ResolvedByNavigation).LoadAsync(ct);
+        }
+    }
+
     public Task<bool> HasOpenAlertAsync(string ruleCode, int? userId, int? vaultId, CancellationToken ct = default)
         => _context.SecurityAlerts.AsNoTracking()
             .AnyAsync(a => a.RuleCode == ruleCode

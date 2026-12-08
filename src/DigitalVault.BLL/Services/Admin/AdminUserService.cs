@@ -111,20 +111,10 @@ public sealed class AdminUserService : IAdminUserService
     {
         ArgumentNullException.ThrowIfNull(request);
         var actorId = RequireUserId();
-        var fullName = (request.FullName ?? string.Empty).Trim();
-        var email = EmailNormalizer.Normalize(request.Email);
         var rawRole = (request.Role ?? string.Empty).Trim();
 
         var errors = new Dictionary<string, string[]>();
-        if (fullName.Length is 0 or > 100)
-        {
-            errors["fullName"] = ["Full name is required (max 100 characters)."];
-        }
-
-        if (!EmailNormalizer.IsPlausible(email))
-        {
-            errors["email"] = ["A valid email address (max 150 characters) is required."];
-        }
+        var (fullName, email) = ValidateNameAndEmail(request.FullName, request.Email, errors);
 
         if (!CanonicalRoles.TryGetValue(rawRole, out var canonicalRole) || !ProvisionableRoles.Contains(canonicalRole))
         {
@@ -219,6 +209,99 @@ public sealed class AdminUserService : IAdminUserService
 
         _emailDispatcher.Enqueue(created.Mail);
         return created.Detail;
+    }
+
+    public async Task<AdminUserDetailDto> UpdateUserAsync(
+        int userId, UpdateAdminUserRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var actorId = RequireUserId();
+        var errors = new Dictionary<string, string[]>();
+        var (fullName, email) = ValidateNameAndEmail(request.FullName, request.Email, errors);
+        if (errors.Count > 0)
+        {
+            throw new ValidationException("One or more validation errors occurred.", errors);
+        }
+
+        try
+        {
+            await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
+            {
+                var user = await _adminUsers.GetUserForAdminUpdateAsync(userId, token)
+                    ?? throw new NotFoundException("User account not found.");
+
+                var emailChanged = !string.Equals(user.Email, email, StringComparison.OrdinalIgnoreCase);
+                if (emailChanged)
+                {
+                    if (await _users.EmailExistsAsync(email, token))
+                    {
+                        throw new ConflictException("An account with this email already exists.", "EMAIL_ALREADY_EXISTS");
+                    }
+
+                    var now = _clock.UtcNow;
+                    user.Email = email;
+                    user.SecurityStamp = Guid.NewGuid();
+                    await _sessions.RevokeAllAsync(userId, RefreshTokenRevokedReason.AdminRevoked, now, token);
+                }
+
+                user.FullName = fullName;
+                _audit.Record(AuditActions.AdminUserUpdated, actorId, AuditResults.Success, "User", userId);
+                await _tx.SaveChangesAsync(token);
+                return true;
+            }, IsolationLevel.Serializable, ct));
+        }
+        catch (ConflictException ex) when (ex.Code == DuplicateDataCode)
+        {
+            throw new ConflictException("An account with this email already exists.", "EMAIL_ALREADY_EXISTS", ex);
+        }
+
+        return await GetUserAsync(userId, ct);
+    }
+
+    public async Task ResetUserPasswordAsync(int userId, CancellationToken ct = default)
+    {
+        var actorId = RequireUserId();
+
+        var mail = await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
+        {
+            var user = await _adminUsers.GetUserForAdminUpdateAsync(userId, token)
+                ?? throw new NotFoundException("User account not found.");
+
+            if (user.Status != UserStatus.Active)
+            {
+                throw new ConflictException(
+                    "Password reset can only be sent for active user accounts.",
+                    "USER_NOT_ACTIVE");
+            }
+
+            var now = _clock.UtcNow;
+            var resetCode = await _otp.IssueAsync(user.UserId, OtpPurpose.PasswordReset, now, token);
+            _audit.Record(AuditActions.AdminPasswordResetRequested, actorId, AuditResults.Success, "User", user.UserId);
+            await _tx.SaveChangesAsync(token);
+
+            return Mails.PasswordResetCode(user.Email, resetCode);
+        }, IsolationLevel.Serializable, ct));
+
+        _emailDispatcher.Enqueue(mail);
+    }
+
+    private static (string FullName, string Email) ValidateNameAndEmail(
+        string? rawName, string? rawEmail, Dictionary<string, string[]> errors)
+    {
+        var fullName = (rawName ?? string.Empty).Trim();
+        var email = EmailNormalizer.Normalize(rawEmail);
+
+        if (fullName.Length is 0 or > 100)
+        {
+            errors["fullName"] = ["Full name is required (max 100 characters)."];
+        }
+
+        if (!EmailNormalizer.IsPlausible(email))
+        {
+            errors["email"] = ["A valid email address (max 150 characters) is required."];
+        }
+
+        return (fullName, email);
     }
 
     public async Task<AdminUserDetailDto> UpdateRolesAsync(
@@ -328,6 +411,13 @@ public sealed class AdminUserService : IAdminUserService
         {
             var user = await _adminUsers.GetUserForAdminUpdateAsync(userId, token)
                 ?? throw new NotFoundException("User account not found.");
+
+            if (user.Status != UserStatus.Locked)
+            {
+                throw new ConflictException(
+                    "Only locked user accounts can be unlocked.",
+                    "USER_NOT_LOCKED");
+            }
 
             user.Status = UserStatus.Active;
             if (user.Authentication is not null)

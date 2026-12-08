@@ -370,7 +370,7 @@ public sealed class AdminHandoverService : IAdminHandoverService
             currentPending.VerifierId = selected.UserId;
             currentPending.AssignmentMethod = VerifierAssignmentMethod.AdminReassigned;
             currentPending.AssignedByUserId = actorId;
-            currentPending.CandidatePoolSize = replacementPool.Count;
+            currentPending.CandidatePoolSize = null;
             currentPending.SubmittedAt = now;
 
             _handoverRequests.AddStatusHistory(new HandoverStatusHistory
