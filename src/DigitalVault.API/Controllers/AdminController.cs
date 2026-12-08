@@ -55,6 +55,13 @@ public sealed class AdminController : ControllerBase
         int userId, UpdateAdminUserRequest request, CancellationToken ct)
         => Ok(await _users.UpdateUserAsync(userId, request, ct));
 
+    [HttpDelete("users/{userId:int}")]
+    public async Task<IActionResult> DeleteUser(int userId, CancellationToken ct)
+    {
+        await _users.DeleteUserAsync(userId, ct);
+        return NoContent();
+    }
+
     [HttpPost("users/{userId:int}/reset-password")]
     public async Task<IActionResult> ResetUserPassword(int userId, CancellationToken ct)
     {

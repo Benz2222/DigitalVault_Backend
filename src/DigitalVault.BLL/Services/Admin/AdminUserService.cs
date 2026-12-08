@@ -258,6 +258,39 @@ public sealed class AdminUserService : IAdminUserService
         return await GetUserAsync(userId, ct);
     }
 
+    public async Task DeleteUserAsync(int userId, CancellationToken ct = default)
+    {
+        var actorId = RequireUserId();
+        if (userId == actorId)
+        {
+            throw new BusinessRuleException("An administrator cannot delete their own account.", "CANNOT_DELETE_SELF");
+        }
+
+        await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
+        {
+            var user = await _adminUsers.GetUserForAdminUpdateAsync(userId, token)
+                ?? throw new NotFoundException("User account not found.");
+
+            if (user.Status == UserStatus.Disabled)
+            {
+                return true;
+            }
+
+            var now = _clock.UtcNow;
+            user.Status = UserStatus.Disabled;
+            user.SecurityStamp = Guid.NewGuid();
+            if (user.ProfessionalProfile is not null)
+            {
+                user.ProfessionalProfile.IsAcceptingCases = false;
+            }
+
+            await _sessions.RevokeAllAsync(userId, RefreshTokenRevokedReason.AdminRevoked, now, token);
+            _audit.Record(AuditActions.AdminUserDeleted, actorId, AuditResults.Success, "User", userId);
+            await _tx.SaveChangesAsync(token);
+            return true;
+        }, IsolationLevel.Serializable, ct));
+    }
+
     public async Task ResetUserPasswordAsync(int userId, CancellationToken ct = default)
     {
         var actorId = RequireUserId();

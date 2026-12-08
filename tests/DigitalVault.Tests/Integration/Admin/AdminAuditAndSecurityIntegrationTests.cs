@@ -43,6 +43,7 @@ public sealed class AdminAuditAndSecurityIntegrationTests : AdminIntegrationTest
             (AuditActions.AdminCaseCancelled, () => PostJsonAsync($"{Base}/handover-cases/{setup.CaseId}/cancel", new { reason = "r", spoof.actorUserId }, adminToken)),
             (AuditActions.AdminSecurityAlertResolved, () => PostJsonAsync($"{Base}/security-alerts/{alertId}/resolve", new { note = "n", spoof.resolvedBy }, adminToken)),
             (AuditActions.AdminIntegrationChecked, () => PostJsonAsync($"{Base}/integrations/notary/check", null, adminToken)),
+            (AuditActions.AdminUserDeleted, () => DeleteAsync($"{Base}/users/{target.UserId}", adminToken)),
         };
 
         var failures = new List<string>();
@@ -109,6 +110,7 @@ public sealed class AdminAuditAndSecurityIntegrationTests : AdminIntegrationTest
         Assert.Equal("System Admin", Str(entry, "actorName"));
         Assert.Equal("User", Str(entry, "entityType"));
         Assert.Equal(targetId, entry.GetProperty("entityId").GetInt32());
+        Assert.Equal("Target", Str(entry, "entityName"));
         Assert.Equal("Success", Str(entry, "result"));
 
         var byEntity = await JsonAsync(await GetAsync($"{Base}/audit-logs?entityType=User&entityId={targetId}", adminToken));
@@ -203,6 +205,7 @@ public sealed class AdminAuditAndSecurityIntegrationTests : AdminIntegrationTest
         var body = await JsonAsync(resp);
         Assert.Equal(logId, body.GetProperty("logId").GetInt64());
         Assert.Equal(AuditActions.AdminUserLocked, Str(body, "action"));
+        Assert.Equal("Target", Str(body, "entityName"));
         Assert.False(string.IsNullOrEmpty(Str(body, "actorEmail")));
 
         await AssertProblemAsync(await GetAsync($"{Base}/audit-logs/999999999", adminToken), 404, "NOT_FOUND");
@@ -228,6 +231,29 @@ public sealed class AdminAuditAndSecurityIntegrationTests : AdminIntegrationTest
         var anon = await JsonAsync(await GetAsync($"{Base}/audit-logs?action={AuditActions.LoginFailed}&outcome=Failure", adminToken));
         Assert.True(anon.GetProperty("totalCount").GetInt32() >= 1);
         Assert.Contains(anon.GetProperty("items").EnumerateArray(), i => i.GetProperty("actorUserId").ValueKind == JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task Given_AuditEntriesForVariousEntities_When_ListingAndGettingById_Then_EntityNameResolvedWithoutSecrets()
+    {
+        var (_, adminToken) = await SeedAdminAsync();
+        var setup = await OpenDraftCaseAsync();
+
+        var caseLogs = await JsonAsync(await GetAsync($"{Base}/audit-logs?entityType=HandoverRequest&entityId={setup.CaseId}", adminToken));
+        var caseEntry = caseLogs.GetProperty("items")[0];
+        Assert.Contains("Admin Case Vault", Str(caseEntry, "entityName"));
+
+        var assignLogs = await JsonAsync(await GetAsync($"{Base}/audit-logs?entityType=ExecutorAssignment&entityId={setup.AssignmentId}", adminToken));
+        var assignEntry = assignLogs.GetProperty("items")[0];
+        Assert.Equal("Admin Case Vault (Exec One)", Str(assignEntry, "entityName"));
+
+        var assignLogId = assignEntry.GetProperty("logId").GetInt64();
+        var assignDetail = await JsonAsync(await GetAsync($"{Base}/audit-logs/{assignLogId}", adminToken));
+        Assert.Equal("Admin Case Vault (Exec One)", Str(assignDetail, "entityName"));
+
+        await PutJsonAsync($"{Base}/settings/handover.coolingOffHours", new { value = "6" }, adminToken);
+        var settingLogs = await JsonAsync(await GetAsync($"{Base}/audit-logs?action={AuditActions.AdminSettingChanged}", adminToken));
+        Assert.Equal(JsonValueKind.Null, settingLogs.GetProperty("items")[0].GetProperty("entityName").ValueKind);
     }
 
     // ----------------------------------------------------------------- no leaks
