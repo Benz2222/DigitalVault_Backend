@@ -31,6 +31,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
     private readonly HandoverOptions _handoverOptions;
     private readonly ProofOfLifeOptions _polOptions;
     private readonly IHandoverRealtimeNotifier _realtime;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public ProofOfLifeMonitorService(
         IProofOfLifeRepository proofOfLife,
@@ -47,7 +48,8 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
         IClock clock,
         IOptions<HandoverOptions> handoverOptions,
         IOptions<ProofOfLifeOptions> polOptions,
-        IHandoverRealtimeNotifier? realtime = null)
+        IHandoverRealtimeNotifier? realtime = null,
+        IRuntimePolicyProvider? policies = null)
     {
         _proofOfLife = proofOfLife;
         _vaults = vaults;
@@ -64,6 +66,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
         _handoverOptions = handoverOptions.Value;
         _polOptions = polOptions.Value;
         _realtime = realtime ?? NullHandoverRealtimeNotifier.Instance;
+        _policies = policies;
     }
 
     public async Task<int> ProcessDueAsync(CancellationToken ct = default)
@@ -108,8 +111,15 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
         }
 
         // 3. Send upcoming reminders for Active records within ReminderBeforeDays (respecting cooldown).
-        var reminderCutoff = now.AddDays(_polOptions.ReminderBeforeDays);
-        var cooldownCutoff = now.AddHours(-_polOptions.ReminderCooldownHours);
+        var polPolicy = _policies is not null
+            ? await _policies.GetProofOfLifePolicyAsync(ct)
+            : new EffectiveProofOfLifePolicy(
+                _polOptions.DefaultFrequencyDays,
+                _polOptions.DefaultGracePeriodDays,
+                _polOptions.ReminderBeforeDays,
+                _polOptions.ReminderCooldownHours);
+        var reminderCutoff = now.AddDays(polPolicy.ReminderBeforeDays);
+        var cooldownCutoff = now.AddHours(-polPolicy.ReminderCooldownHours);
         var reminders = await _proofOfLife.GetDueForReminderAsync(reminderCutoff, cooldownCutoff, BatchSize, ct);
         foreach (var candidate in reminders)
         {
@@ -160,6 +170,9 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
             var caseNumber = await GenerateUniqueCaseNumberAsync(now, ct);
             var initialStatus = HandoverStateMachine.EnsureCanOpen(HandoverAction.OpenPendingExecutor);
 
+            var acceptSlaDays = _policies is not null
+                ? (await _policies.GetHandoverPolicyAsync(ct)).ExecutorAcceptSlaDays
+                : _handoverOptions.ExecutorAcceptSlaDays;
             var request = new HandoverRequest
             {
                 VaultId = vault.VaultId,
@@ -170,7 +183,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
                 RequestType = HandoverRequestType.DeadManSwitch,
                 Status = initialStatus,
                 InitiatedAt = now,
-                ExecutorAcceptDeadline = executorId.HasValue ? now.AddDays(_handoverOptions.ExecutorAcceptSlaDays) : null,
+                ExecutorAcceptDeadline = executorId.HasValue ? now.AddDays(acceptSlaDays) : null,
             };
 
             _handoverRequests.Add(request);
@@ -255,7 +268,10 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
                     ? snapshot with { OpenAssignmentCount = snapshot.OpenAssignmentCount - 1 }
                     : snapshot;
 
-                if (ExecutorEligibilityRules.Evaluate(adjusted, _handoverOptions.ExecutorMaxActiveCases, now).IsEligible)
+                var executorCap = _policies is not null
+                    ? (await _policies.GetHandoverPolicyAsync(ct)).ExecutorMaxActiveCases
+                    : _handoverOptions.ExecutorMaxActiveCases;
+                if (ExecutorEligibilityRules.Evaluate(adjusted, executorCap, now).IsEligible)
                 {
                     return (openAssignment.ExecutorId, openAssignment.Executor?.Email, false, []);
                 }

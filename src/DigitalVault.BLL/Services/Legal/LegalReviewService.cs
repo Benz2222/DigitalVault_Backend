@@ -46,6 +46,7 @@ public sealed class LegalReviewService : ILegalReviewService
     private readonly IClock _clock;
     private readonly HandoverOptions _handoverOptions;
     private readonly IHandoverRealtimeNotifier _realtime;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public LegalReviewService(
         IHandoverRequestRepository handoverRequests,
@@ -63,7 +64,8 @@ public sealed class LegalReviewService : ILegalReviewService
         ICurrentUser currentUser,
         IClock clock,
         IOptions<HandoverOptions> handoverOptions,
-        IHandoverRealtimeNotifier? realtime = null)
+        IHandoverRealtimeNotifier? realtime = null,
+        IRuntimePolicyProvider? policies = null)
     {
         _handoverRequests = handoverRequests;
         _legalVerifications = legalVerifications;
@@ -81,6 +83,7 @@ public sealed class LegalReviewService : ILegalReviewService
         _clock = clock;
         _handoverOptions = handoverOptions.Value;
         _realtime = realtime ?? NullHandoverRealtimeNotifier.Instance;
+        _policies = policies;
     }
 
     public async Task<PagedResult<LegalCaseSummaryDto>> GetAssignedCasesAsync(
@@ -271,7 +274,10 @@ public sealed class LegalReviewService : ILegalReviewService
 
             var emails = new List<EmailMessage>();
             const int grantsCreated = 0;
-            AddApprovedNotifications(handover, emails);
+            var coolingOffHours = _policies is not null
+                ? (await _policies.GetHandoverPolicyAsync(token)).CoolingOffHours
+                : _handoverOptions.CoolingOffHours;
+            AddApprovedNotifications(handover, coolingOffHours, emails);
 
             var dto = new LegalDecisionResultDto(
                 CaseId: handover.RequestId,
@@ -628,9 +634,9 @@ public sealed class LegalReviewService : ILegalReviewService
         return (doc, plainBytes);
     }
 
-    private void AddApprovedNotifications(HandoverRequest handover, List<EmailMessage> emails)
+    private void AddApprovedNotifications(HandoverRequest handover, int coolingOffHours, List<EmailMessage> emails)
     {
-        var msg = _handoverOptions.CoolingOffHours > 0
+        var msg = coolingOffHours > 0
             ? $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been legally approved and may be released by the executor after the cooling-off period."
             : $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' has been legally approved and is ready for executor release.";
         if (handover.ExecutorId.HasValue)

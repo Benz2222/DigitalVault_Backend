@@ -37,6 +37,7 @@ public sealed class AdminUserService : IAdminUserService
     private readonly ICurrentUser _currentUser;
     private readonly IClock _clock;
     private readonly HandoverOptions _handoverOptions;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public AdminUserService(
         IAdminUserRepository adminUsers,
@@ -48,7 +49,8 @@ public sealed class AdminUserService : IAdminUserService
         IEmailDispatcher emailDispatcher,
         ICurrentUser currentUser,
         IClock clock,
-        IOptions<HandoverOptions> handoverOptions)
+        IOptions<HandoverOptions> handoverOptions,
+        IRuntimePolicyProvider? policies = null)
     {
         _adminUsers = adminUsers;
         _users = users;
@@ -60,6 +62,7 @@ public sealed class AdminUserService : IAdminUserService
         _currentUser = currentUser;
         _clock = clock;
         _handoverOptions = handoverOptions.Value;
+        _policies = policies;
     }
 
     public async Task<PagedResult<AdminUserSummaryDto>> ListUsersAsync(
@@ -163,9 +166,15 @@ public sealed class AdminUserService : IAdminUserService
                         ? ProfessionalType.Executor
                         : ProfessionalType.LegalVerifier;
 
-                    var defaultCap = profession == ProfessionalType.Executor
-                        ? _handoverOptions.ExecutorMaxActiveCases
-                        : _handoverOptions.LegalMaxActiveCases;
+                    var defaultCap = request.Profile is null
+                        ? (_policies is not null
+                            ? (profession == ProfessionalType.Executor
+                                ? (await _policies.GetHandoverPolicyAsync(token)).ExecutorMaxActiveCases
+                                : (await _policies.GetHandoverPolicyAsync(token)).LegalMaxActiveCases)
+                            : (profession == ProfessionalType.Executor
+                                ? _handoverOptions.ExecutorMaxActiveCases
+                                : _handoverOptions.LegalMaxActiveCases))
+                        : 0;
 
                     profile = new ProfessionalProfile
                     {

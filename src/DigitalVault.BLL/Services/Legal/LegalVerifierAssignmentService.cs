@@ -24,6 +24,7 @@ public sealed class LegalVerifierAssignmentService : ILegalVerifierAssignmentSer
     private readonly ITransactionManager _tx;
     private readonly IClock _clock;
     private readonly HandoverOptions _options;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public LegalVerifierAssignmentService(
         ILegalVerificationRepository legalVerifications,
@@ -33,7 +34,8 @@ public sealed class LegalVerifierAssignmentService : ILegalVerifierAssignmentSer
         IRandomProvider random,
         ITransactionManager tx,
         IClock clock,
-        IOptions<HandoverOptions> options)
+        IOptions<HandoverOptions> options,
+        IRuntimePolicyProvider? policies = null)
     {
         _legalVerifications = legalVerifications;
         _notificationRepo = notificationRepo;
@@ -43,6 +45,7 @@ public sealed class LegalVerifierAssignmentService : ILegalVerifierAssignmentSer
         _tx = tx;
         _clock = clock;
         _options = options.Value;
+        _policies = policies;
     }
 
     public async Task<LegalVerifierAssignmentResult> AssignForSubmissionAsync(
@@ -96,6 +99,9 @@ public sealed class LegalVerifierAssignmentService : ILegalVerifierAssignmentSer
         CancellationToken ct)
     {
         var now = _clock.UtcNow;
+        var legalMaxActiveCases = _policies is not null
+            ? (await _policies.GetHandoverPolicyAsync(ct)).LegalMaxActiveCases
+            : _options.LegalMaxActiveCases;
         var maxRound = await _legalVerifications.GetMaxRoundAsync(request.RequestId, ct);
         var nextRound = maxRound + 1;
 
@@ -114,7 +120,7 @@ public sealed class LegalVerifierAssignmentService : ILegalVerifierAssignmentSer
                 var snapshot = await _legalVerifications.GetCandidateSnapshotAsync(
                     previous.VerifierId, request.VaultId, now, ct);
 
-                if (LegalVerifierEligibilityRules.Evaluate(snapshot, _options.LegalMaxActiveCases, now).IsEligible)
+                if (LegalVerifierEligibilityRules.Evaluate(snapshot, legalMaxActiveCases, now).IsEligible)
                 {
                     retained = snapshot;
                 }
@@ -132,7 +138,7 @@ public sealed class LegalVerifierAssignmentService : ILegalVerifierAssignmentSer
         else
         {
             var candidates = await _legalVerifications.GetEligibleCandidatesAsync(
-                request.VaultId, _options.LegalMaxActiveCases, now, ct);
+                request.VaultId, legalMaxActiveCases, now, ct);
 
             if (candidates.Count == 0)
             {
@@ -143,7 +149,7 @@ public sealed class LegalVerifierAssignmentService : ILegalVerifierAssignmentSer
 
             var index = _random.NextInt(0, candidates.Count);
             var selected = candidates[index];
-            LegalVerifierEligibilityRules.EnsureEligible(selected, _options.LegalMaxActiveCases, now);
+            LegalVerifierEligibilityRules.EnsureEligible(selected, legalMaxActiveCases, now);
 
             verifierId = selected.UserId;
             verifierEmail = selected.Email;

@@ -106,6 +106,7 @@ public static class DependencyInjection
         services.TryAddSingleton<IHandoverRealtimeNotifier, NullHandoverRealtimeNotifier>();
 
         // Admin governance & intervention
+        services.AddScoped<IRuntimePolicyProvider, RuntimePolicyProvider>();
         services.AddScoped<IAdminUserService, AdminUserService>();
         services.AddScoped<IAdminHandoverService, AdminHandoverService>();
         services.AddScoped<IAdminGovernanceService, AdminGovernanceService>();

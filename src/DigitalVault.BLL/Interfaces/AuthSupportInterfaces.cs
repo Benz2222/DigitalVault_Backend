@@ -107,7 +107,9 @@ public interface IEmailDispatcher
 /// <summary>AES-256-GCM encryption of small secrets under a versioned KEK, bound to a user and a purpose (AAD).</summary>
 public interface IEncryptionService
 {
-    byte[] Encrypt(ReadOnlySpan<byte> plaintext, int userId, string purpose);
+    bool HasKeyVersion(int version);
+
+    byte[] Encrypt(ReadOnlySpan<byte> plaintext, int userId, string purpose, int? kekVersion = null);
 
     /// <exception cref="System.Security.Cryptography.CryptographicException">Wrong key/version, wrong user or purpose, or tampered data.</exception>
     byte[] Decrypt(ReadOnlySpan<byte> envelope, int userId, string purpose);

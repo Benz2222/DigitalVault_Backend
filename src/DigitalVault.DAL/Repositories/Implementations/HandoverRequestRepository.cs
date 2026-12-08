@@ -22,6 +22,7 @@ internal sealed class HandoverRequestRepository : IHandoverRequestRepository
             .Include(r => r.Executor)
             .Include(r => r.HandoverDocuments)
             .Include(r => r.LegalVerifications)
+                .ThenInclude(v => v.Verifier)
             .Include(r => r.HandoverCases)
             .FirstOrDefaultAsync(r => r.RequestId == requestId, ct);
 
@@ -57,6 +58,7 @@ internal sealed class HandoverRequestRepository : IHandoverRequestRepository
             .Include(r => r.Executor)
             .Include(r => r.HandoverDocuments)
             .Include(r => r.LegalVerifications)
+                .ThenInclude(v => v.Verifier)
             .Include(r => r.HandoverCases)
             .Include(r => r.StatusHistories)
                 .ThenInclude(h => h.ActorUser)
