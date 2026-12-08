@@ -46,17 +46,24 @@ public sealed class EncryptionService : IEncryptionService
         }
     }
 
-    public byte[] Encrypt(ReadOnlySpan<byte> plaintext, int userId, string purpose)
+    public bool HasKeyVersion(int version) => _keks.ContainsKey(version);
+
+    public byte[] Encrypt(ReadOnlySpan<byte> plaintext, int userId, string purpose, int? kekVersion = null)
     {
+        var version = kekVersion is int requested && _keks.ContainsKey(requested)
+            ? requested
+            : _currentVersion;
+        var kek = _keks[version];
+
         var envelope = new byte[HeaderSize + NonceSize + TagSize + plaintext.Length];
         envelope[0] = FormatVersion;
-        envelope[1] = (byte)_currentVersion;
+        envelope[1] = (byte)version;
         var nonce = envelope.AsSpan(HeaderSize, NonceSize);
         var tag = envelope.AsSpan(HeaderSize + NonceSize, TagSize);
         var ciphertext = envelope.AsSpan(HeaderSize + NonceSize + TagSize);
         RandomNumberGenerator.Fill(nonce);
 
-        using var aes = new AesGcm(_keks[_currentVersion], TagSize);
+        using var aes = new AesGcm(kek, TagSize);
         aes.Encrypt(nonce, plaintext, ciphertext, tag, AssociatedData(envelope[0], envelope[1], userId, purpose));
         return envelope;
     }

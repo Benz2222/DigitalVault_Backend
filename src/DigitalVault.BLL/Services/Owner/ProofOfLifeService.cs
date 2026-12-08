@@ -25,6 +25,7 @@ public sealed class ProofOfLifeService : IProofOfLifeService
     private readonly ITransactionManager _tx;
     private readonly ICurrentUser _currentUser;
     private readonly IClock _clock;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public ProofOfLifeService(
         IProofOfLifeRepository rows,
@@ -32,7 +33,8 @@ public sealed class ProofOfLifeService : IProofOfLifeService
         IAuditService audit,
         ITransactionManager tx,
         ICurrentUser currentUser,
-        IClock clock)
+        IClock clock,
+        IRuntimePolicyProvider? policies = null)
     {
         _rows = rows;
         _handovers = handovers;
@@ -40,15 +42,20 @@ public sealed class ProofOfLifeService : IProofOfLifeService
         _tx = tx;
         _currentUser = currentUser;
         _clock = clock;
+        _policies = policies;
     }
 
     public async Task<ProofOfLifeDto> GetAsync(CancellationToken ct = default)
     {
         var ownerId = _currentUser.RequireUserId();
         var row = await _rows.GetAsync(ownerId, ct);
-        return row is null
-            ? new ProofOfLifeDto(DefaultIntervalDays, DefaultGraceDays, null, null, ProofOfLifeStatus.Active.ToString())
-            : ToDto(row);
+        if (row is not null)
+        {
+            return ToDto(row);
+        }
+
+        var (freqDays, graceDays) = await GetDefaultsAsync(ct);
+        return new ProofOfLifeDto(freqDays, graceDays, null, null, ProofOfLifeStatus.Active.ToString());
     }
 
     public async Task<ProofOfLifeDto> ConfirmAsync(CancellationToken ct = default)
@@ -66,7 +73,8 @@ public sealed class ProofOfLifeService : IProofOfLifeService
             var row = await _rows.GetForUpdateAsync(ownerId, token);
             if (row is null)
             {
-                row = NewRow(ownerId, DefaultIntervalDays, DefaultGraceDays, now);
+                var (freqDays, graceDays) = await GetDefaultsAsync(token);
+                row = NewRow(ownerId, freqDays, graceDays, now);
                 _rows.Add(row);
             }
             else
@@ -116,6 +124,17 @@ public sealed class ProofOfLifeService : IProofOfLifeService
             _audit.Record(AuditActions.ProofOfLifeSettingsUpdated, ownerId, true, ownerId);
             return ToDto(row);
         }, ct: ct);
+    }
+
+    private async Task<(int FrequencyDays, int GraceDays)> GetDefaultsAsync(CancellationToken ct)
+    {
+        if (_policies is null)
+        {
+            return (DefaultIntervalDays, DefaultGraceDays);
+        }
+
+        var policy = await _policies.GetProofOfLifePolicyAsync(ct);
+        return (policy.DefaultFrequencyDays, policy.DefaultGracePeriodDays);
     }
 
     private static ProofOfLife NewRow(int ownerId, int intervalDays, int graceDays, DateTime now) => new()

@@ -89,6 +89,7 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
     private readonly EncryptionOptions _encryptionOptions;
     private readonly ProofOfLifeOptions _polOptions;
     private readonly HandoverOptions _handoverOptions;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public AdminGovernanceService(
         IAdminGovernanceRepository gov,
@@ -100,7 +101,8 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
         IClock clock,
         IOptions<EncryptionOptions> encryptionOptions,
         IOptions<ProofOfLifeOptions> polOptions,
-        IOptions<HandoverOptions> handoverOptions)
+        IOptions<HandoverOptions> handoverOptions,
+        IRuntimePolicyProvider? policies = null)
     {
         _gov = gov;
         _handoverStats = handoverStats;
@@ -112,6 +114,7 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
         _encryptionOptions = encryptionOptions.Value;
         _polOptions = polOptions.Value;
         _handoverOptions = handoverOptions.Value;
+        _policies = policies;
     }
 
     public async Task<AdminStatsDto> GetStatsAsync(CancellationToken ct = default)
@@ -161,6 +164,11 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
 
     public async Task<EncryptionPolicyDto> GetEncryptionPolicyAsync(CancellationToken ct = default)
     {
+        if (_policies is not null)
+        {
+            return await _policies.GetEncryptionPolicyAsync(ct);
+        }
+
         var setting = await _gov.GetSettingAsync(EncryptionPolicyKey, ct);
         if (setting is not null)
         {
@@ -216,6 +224,11 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
 
     public async Task<DeadManSwitchPolicyDto> GetDeadManSwitchPolicyAsync(CancellationToken ct = default)
     {
+        if (_policies is not null)
+        {
+            return await _policies.GetDeadManSwitchPolicyAsync(ct);
+        }
+
         var setting = await _gov.GetSettingAsync(DeadManSwitchPolicyKey, ct);
         if (setting is not null)
         {

@@ -1,3 +1,4 @@
+using DigitalVault.BLL.Interfaces;
 using DigitalVault.DAL.Entities;
 using DigitalVault.DAL.Repositories.Interfaces;
 
@@ -16,11 +17,16 @@ public sealed class AssetKeyProvider
 
     private readonly IAssetRepository _assets;
     private readonly AssetSecretProtector _protector;
+    private readonly IRuntimePolicyProvider? _policies;
 
-    public AssetKeyProvider(IAssetRepository assets, AssetSecretProtector protector)
+    public AssetKeyProvider(
+        IAssetRepository assets,
+        AssetSecretProtector protector,
+        IRuntimePolicyProvider? policies = null)
     {
         _assets = assets;
         _protector = protector;
+        _policies = policies;
     }
 
     /// <summary>The asset's current data key, or null when the asset has none yet.</summary>
@@ -37,11 +43,15 @@ public sealed class AssetKeyProvider
             return existing;
         }
 
+        int? kekVersion = _policies is not null
+            ? (await _policies.GetEncryptionPolicyAsync(ct)).ActiveKekVersion
+            : null;
+
         var dataKey = _protector.NewDataKey();
         _assets.AddKey(new EncryptionKey
         {
             AssetId = assetId,
-            EncryptedKey = _protector.WrapDataKey(dataKey, ownerId, assetId),
+            EncryptedKey = _protector.WrapDataKey(dataKey, ownerId, assetId, kekVersion),
             Algorithm = AssetSecretProtector.Algorithm,
             KeyVersion = 1,
             Status = ActiveKeyStatus,

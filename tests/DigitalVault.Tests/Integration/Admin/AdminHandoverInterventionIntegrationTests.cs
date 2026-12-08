@@ -67,8 +67,13 @@ public sealed class AdminHandoverInterventionIntegrationTests : AdminIntegration
         var raw = await resp.Content.ReadAsStringAsync();
         var body = await JsonAsync(resp);
         Assert.Equal("Pending_Legal", Str(body, "status"));
+        Assert.Equal("Verifier", Str(body, "currentVerifierName"));
+        Assert.True(body.GetProperty("currentVerifierId").GetInt32() > 0);
         Assert.Equal(1, body.GetProperty("documents").GetArrayLength());
         Assert.Equal(1, body.GetProperty("reviews").GetArrayLength());
+        var review = body.GetProperty("reviews")[0];
+        Assert.Equal("Verifier", Str(review, "verifierName"));
+        Assert.Equal(body.GetProperty("currentVerifierId").GetInt32(), review.GetProperty("verifierId").GetInt32());
         Assert.True(body.GetProperty("timeline").GetArrayLength() >= 2);
         Assert.Equal(System.Text.Json.JsonValueKind.Null, body.GetProperty("vaultHandoverInstructions").ValueKind);
 
@@ -333,6 +338,10 @@ public sealed class AdminHandoverInterventionIntegrationTests : AdminIntegration
         await AssertStatusAsync(resp, HttpStatusCode.OK);
         Assert.Equal("Pending_Legal", Str(await JsonAsync(resp), "status"));
         Assert.Equal(other.User.UserId, await PendingVerifierIdAsync(setup.CaseId));
+
+        var detailAfter = await JsonAsync(await GetAsync($"{Base}/handover-cases/{setup.CaseId}", adminToken));
+        Assert.Equal(other.User.UserId, detailAfter.GetProperty("currentVerifierId").GetInt32());
+        Assert.Equal(other.User.FullName, Str(detailAfter, "currentVerifierName"));
 
         await WithDbAsync(async db =>
         {

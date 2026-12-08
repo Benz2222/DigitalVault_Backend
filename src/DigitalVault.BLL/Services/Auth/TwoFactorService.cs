@@ -31,6 +31,7 @@ public sealed class TwoFactorService : ITwoFactorService
     private readonly TwoFactorCodeChecker _codes;
     private readonly IClock _clock;
     private readonly ICurrentUser _currentUser;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public TwoFactorService(
         IUserRepository users,
@@ -45,7 +46,8 @@ public sealed class TwoFactorService : ITwoFactorService
         SessionIssuer sessions,
         TwoFactorCodeChecker codes,
         IClock clock,
-        ICurrentUser currentUser)
+        ICurrentUser currentUser,
+        IRuntimePolicyProvider? policies = null)
     {
         _users = users;
         _twoFactors = twoFactors;
@@ -60,6 +62,7 @@ public sealed class TwoFactorService : ITwoFactorService
         _codes = codes;
         _clock = clock;
         _currentUser = currentUser;
+        _policies = policies;
     }
 
     private int RequireUserId()
@@ -105,8 +108,11 @@ public sealed class TwoFactorService : ITwoFactorService
                 return new SetupAttempt(gate, null, null);
             }
 
+            var kekVersion = _policies is not null
+                ? (int?)(await _policies.GetEncryptionPolicyAsync(token)).ActiveKekVersion
+                : null;
             var secret = _totp.GenerateSecret();
-            var envelope = _encryption.Encrypt(secret, userId, TwoFactorCodeChecker.TotpSecretPurpose);
+            var envelope = _encryption.Encrypt(secret, userId, TwoFactorCodeChecker.TotpSecretPurpose, kekVersion);
             var pending = await _twoFactors.GetAsync(userId, TwoFactorMethod.Totp, token);
             if (pending is null)
             {

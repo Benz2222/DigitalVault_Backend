@@ -54,7 +54,9 @@ public sealed record HandoverReviewSummaryDto(
     string? SubmissionNote,
     string? Comment,
     DateTime SubmittedAt,
-    DateTime? ReviewedAt);
+    DateTime? ReviewedAt,
+    int? VerifierId = null,
+    string? VerifierName = null);
 
 public sealed record HandoverDocumentDto(
     int DocumentId,
@@ -106,7 +108,9 @@ public sealed record HandoverCaseDetailDto(
     IReadOnlyList<HandoverAssetProgressDto> Assets,
     IReadOnlyList<HandoverDocumentDto> Documents,
     IReadOnlyList<HandoverReviewSummaryDto> Reviews,
-    IReadOnlyList<CaseTimelineEntryDto> Timeline);
+    IReadOnlyList<CaseTimelineEntryDto> Timeline,
+    int? CurrentVerifierId = null,
+    string? CurrentVerifierName = null);
 
 public sealed record DeclineCaseRequest(string Reason);
 

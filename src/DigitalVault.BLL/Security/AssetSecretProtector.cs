@@ -30,8 +30,8 @@ public sealed class AssetSecretProtector
 
     public byte[] NewDataKey() => RandomNumberGenerator.GetBytes(KeySize);
 
-    public byte[] WrapDataKey(byte[] dataKey, int ownerId, int assetId)
-        => _kek.Encrypt(dataKey, ownerId, DekPurpose(assetId));
+    public byte[] WrapDataKey(byte[] dataKey, int ownerId, int assetId, int? kekVersion = null)
+        => _kek.Encrypt(dataKey, ownerId, DekPurpose(assetId), kekVersion);
 
     public byte[] UnwrapDataKey(byte[] wrapped, int ownerId, int assetId)
         => _kek.Decrypt(wrapped, ownerId, DekPurpose(assetId));

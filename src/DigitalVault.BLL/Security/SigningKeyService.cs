@@ -33,15 +33,18 @@ public sealed class SigningKeyService : ISigningKeyService
     private readonly ILegalVerificationRepository _legalVerifications;
     private readonly IEncryptionService _encryption;
     private readonly ITransactionManager _tx;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public SigningKeyService(
         ILegalVerificationRepository legalVerifications,
         IEncryptionService encryption,
-        ITransactionManager tx)
+        ITransactionManager tx,
+        IRuntimePolicyProvider? policies = null)
     {
         _legalVerifications = legalVerifications;
         _encryption = encryption;
         _tx = tx;
+        _policies = policies;
     }
 
     public async Task<DigitalSignature> SignApprovalAsync(
@@ -177,10 +180,13 @@ public sealed class SigningKeyService : ISigningKeyService
         var fingerprint = Convert.ToHexStringLower(SHA256.HashData(spkiDer));
         var privateKeyPkcs8 = ecdsa.ExportPkcs8PrivateKey();
 
+        var kekVersion = _policies is not null
+            ? (int?)(await _policies.GetEncryptionPolicyAsync(ct)).ActiveKekVersion
+            : null;
         byte[] encryptedPrivateKey;
         try
         {
-            encryptedPrivateKey = _encryption.Encrypt(privateKeyPkcs8, verifierId, KeyEncryptionPurpose);
+            encryptedPrivateKey = _encryption.Encrypt(privateKeyPkcs8, verifierId, KeyEncryptionPurpose, kekVersion);
         }
         finally
         {

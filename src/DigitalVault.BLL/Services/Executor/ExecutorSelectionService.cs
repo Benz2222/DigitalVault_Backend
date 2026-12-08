@@ -24,6 +24,7 @@ public sealed class ExecutorSelectionService : IExecutorSelectionService
     private readonly IEmailDispatcher _emailDispatcher;
     private readonly IClock _clock;
     private readonly HandoverOptions _options;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public ExecutorSelectionService(
         IExecutorAssignmentRepository assignments,
@@ -35,7 +36,8 @@ public sealed class ExecutorSelectionService : IExecutorSelectionService
         ITransactionManager tx,
         IEmailDispatcher emailDispatcher,
         IClock clock,
-        IOptions<HandoverOptions> options)
+        IOptions<HandoverOptions> options,
+        IRuntimePolicyProvider? policies = null)
     {
         _assignments = assignments;
         _vaults = vaults;
@@ -47,6 +49,7 @@ public sealed class ExecutorSelectionService : IExecutorSelectionService
         _emailDispatcher = emailDispatcher;
         _clock = clock;
         _options = options.Value;
+        _policies = policies;
     }
 
     public async Task<ExecutorAssignment> AssignRandomAsync(
@@ -105,7 +108,14 @@ public sealed class ExecutorSelectionService : IExecutorSelectionService
             ?? throw new NotFoundException("The requested vault was not found.");
 
         var now = _clock.UtcNow;
-        var candidates = await _assignments.GetEligibleCandidatesAsync(vaultId, _options.ExecutorMaxActiveCases, now, ct);
+        var policy = _policies is not null
+            ? await _policies.GetHandoverPolicyAsync(ct)
+            : new EffectiveHandoverPolicy(
+                _options.ExecutorAcceptSlaDays,
+                _options.ExecutorMaxActiveCases,
+                _options.LegalMaxActiveCases,
+                _options.CoolingOffHours);
+        var candidates = await _assignments.GetEligibleCandidatesAsync(vaultId, policy.ExecutorMaxActiveCases, now, ct);
         var emails = new List<EmailMessage>();
 
         if (candidates.Count == 0)
@@ -152,7 +162,7 @@ public sealed class ExecutorSelectionService : IExecutorSelectionService
 
         var index = _random.NextInt(0, candidates.Count);
         var selected = candidates[index];
-        ExecutorEligibilityRules.EnsureEligible(selected, _options.ExecutorMaxActiveCases, now);
+        ExecutorEligibilityRules.EnsureEligible(selected, policy.ExecutorMaxActiveCases, now);
 
         var assignment = new ExecutorAssignment
         {
@@ -163,7 +173,7 @@ public sealed class ExecutorSelectionService : IExecutorSelectionService
             CandidatePoolSize = candidates.Count,
             AssignedByUserId = null,
             AssignedAt = now,
-            AcceptDeadline = now.AddDays(_options.ExecutorAcceptSlaDays),
+            AcceptDeadline = now.AddDays(policy.ExecutorAcceptSlaDays),
         };
 
         _assignments.Add(assignment);

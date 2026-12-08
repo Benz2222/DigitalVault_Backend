@@ -37,6 +37,7 @@ public sealed class AdminHandoverService : IAdminHandoverService
     private readonly IClock _clock;
     private readonly HandoverOptions _handoverOptions;
     private readonly IHandoverRealtimeNotifier _realtime;
+    private readonly IRuntimePolicyProvider? _policies;
 
     public AdminHandoverService(
         IAdminHandoverRepository adminHandover,
@@ -52,7 +53,8 @@ public sealed class AdminHandoverService : IAdminHandoverService
         IRandomProvider random,
         IClock clock,
         IOptions<HandoverOptions> handoverOptions,
-        IHandoverRealtimeNotifier? realtime = null)
+        IHandoverRealtimeNotifier? realtime = null,
+        IRuntimePolicyProvider? policies = null)
     {
         _adminHandover = adminHandover;
         _handoverRequests = handoverRequests;
@@ -68,6 +70,7 @@ public sealed class AdminHandoverService : IAdminHandoverService
         _clock = clock;
         _handoverOptions = handoverOptions.Value;
         _realtime = realtime ?? NullHandoverRealtimeNotifier.Instance;
+        _policies = policies;
     }
 
     public async Task<PagedResult<HandoverCaseSummaryDto>> ListCasesAsync(
@@ -144,6 +147,8 @@ public sealed class AdminHandoverService : IAdminHandoverService
             .Select(h => h.ToTimelineDto(maskVerifierIdentity: false))
             .ToList();
 
+        var (currentVerifierId, currentVerifierName) = handover.LegalVerifications.ResolveCurrentVerifier();
+
         return new HandoverCaseDetailDto(
             handover.RequestId,
             handover.CaseNumber,
@@ -170,7 +175,9 @@ public sealed class AdminHandoverService : IAdminHandoverService
             assets,
             documents,
             reviews,
-            timeline);
+            timeline,
+            currentVerifierId,
+            currentVerifierName);
     }
 
     public async Task<HandoverCaseSummaryDto> ReassignExecutorAsync(
@@ -206,13 +213,14 @@ public sealed class AdminHandoverService : IAdminHandoverService
             string? newExecutorName;
             DateTime? newDeadline;
 
+            var policy = await GetHandoverPolicyAsync(token);
             if (request.ExecutorUserId.HasValue)
             {
                 var snapshot = await _assignments.GetCandidateSnapshotAsync(
                     request.ExecutorUserId.Value, handover.VaultId, now, token);
-                ExecutorEligibilityRules.EnsureEligible(snapshot, _handoverOptions.ExecutorMaxActiveCases, now);
+                ExecutorEligibilityRules.EnsureEligible(snapshot, policy.ExecutorMaxActiveCases, now);
 
-                newDeadline = now.AddDays(_handoverOptions.ExecutorAcceptSlaDays);
+                newDeadline = now.AddDays(policy.ExecutorAcceptSlaDays);
                 var assignment = new ExecutorAssignment
                 {
                     VaultId = handover.VaultId,
@@ -254,7 +262,7 @@ public sealed class AdminHandoverService : IAdminHandoverService
                 newExecutorId = assignment.ExecutorId;
                 newExecutorName = assignment.Executor?.FullName
                     ?? (await _assignments.GetCandidateSnapshotAsync(newExecutorId, handover.VaultId, now, token))?.FullName;
-                newDeadline = assignment.AcceptDeadline ?? now.AddDays(_handoverOptions.ExecutorAcceptSlaDays);
+                newDeadline = assignment.AcceptDeadline ?? now.AddDays(policy.ExecutorAcceptSlaDays);
             }
 
             handover.Status = nextStatus;
@@ -347,8 +355,9 @@ public sealed class AdminHandoverService : IAdminHandoverService
                     "There is no pending legal verification to reassign for this case.",
                     InvalidStateCode);
 
+            var policy = await GetHandoverPolicyAsync(token);
             var candidates = await _legalVerifications.GetEligibleCandidatesAsync(
-                handover.VaultId, _handoverOptions.LegalMaxActiveCases, now, token);
+                handover.VaultId, policy.LegalMaxActiveCases, now, token);
 
             var replacementPool = candidates
                 .Where(c => c.UserId != currentPending.VerifierId)
@@ -362,7 +371,7 @@ public sealed class AdminHandoverService : IAdminHandoverService
             }
 
             var selected = replacementPool[_random.NextInt(0, replacementPool.Count)];
-            LegalVerifierEligibilityRules.EnsureEligible(selected, _handoverOptions.LegalMaxActiveCases, now);
+            LegalVerifierEligibilityRules.EnsureEligible(selected, policy.LegalMaxActiveCases, now);
 
             var previousVerifierId = currentPending.VerifierId;
             var previousVerifierEmail = currentPending.Verifier?.Email;
@@ -563,6 +572,15 @@ public sealed class AdminHandoverService : IAdminHandoverService
         await _realtime.NotifyCaseStatusChangedAsync(outcome.Dto.CaseId, outcome.Dto.Status, outcome.Dto.Version, ct);
         return outcome.Dto;
     }
+
+    private Task<EffectiveHandoverPolicy> GetHandoverPolicyAsync(CancellationToken ct)
+        => _policies is not null
+            ? _policies.GetHandoverPolicyAsync(ct)
+            : Task.FromResult(new EffectiveHandoverPolicy(
+                _handoverOptions.ExecutorAcceptSlaDays,
+                _handoverOptions.ExecutorMaxActiveCases,
+                _handoverOptions.LegalMaxActiveCases,
+                _handoverOptions.CoolingOffHours));
 
     private int RequireUserId()
         => _currentUser.UserId ?? throw new ForbiddenException("Authenticated user context is missing.");
