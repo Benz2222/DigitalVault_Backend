@@ -19,7 +19,10 @@ dotnet run --project src/DigitalVault.API
 ```
 
 In Development the API connects to the local container (`appsettings.Development.json`) and applies migrations on
-startup (`Database:MigrateOnStartup`). Health check: `GET /health` (http://localhost:5044 with the default launch profile).
+startup (`Database:MigrateOnStartup`). Startup migration and dev seeding run **only when the database host is local**
+(`localhost`, `127.0.0.1`, `::1`, `host.docker.internal`, `db`); against any other host (e.g. Supabase) they are skipped with a
+warning, so a plain `dotnet run` cannot touch a shared database. `Database:AllowRemoteStartupMigration=true` opts migration in
+for a remote DB; seeding has no override. Health check: `GET /health` (http://localhost:5044 with the default launch profile).
 
 Notes:
 
