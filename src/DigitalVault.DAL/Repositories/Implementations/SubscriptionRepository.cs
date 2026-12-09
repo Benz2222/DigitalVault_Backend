@@ -27,6 +27,24 @@ internal sealed class SubscriptionRepository : ISubscriptionRepository
     public Task<SubscriptionPlan?> GetPlanByNameAsync(string planName, CancellationToken ct = default)
         => _context.SubscriptionPlans.AsNoTracking().FirstOrDefaultAsync(p => p.PlanName == planName, ct);
 
+    public Task<SubscriptionPlan?> GetFreePlanAsync(CancellationToken ct = default)
+        => _context.SubscriptionPlans.AsNoTracking()
+            .Where(p => p.Price <= 0)
+            .OrderBy(p => p.PlanId)
+            .FirstOrDefaultAsync(ct);
+
+    public Task<SubscriptionPlan?> GetPlanForUpdateAsync(int planId, CancellationToken ct = default)
+        => _context.SubscriptionPlans.FirstOrDefaultAsync(p => p.PlanId == planId, ct);
+
+    public void AddPlan(SubscriptionPlan plan) => _context.SubscriptionPlans.Add(plan);
+
+    public async Task<IReadOnlyList<UserSubscription>> ListCurrentPaidForUpdateAsync(int userId, DateTime now, CancellationToken ct = default)
+        => await _context.UserSubscriptions
+            .Include(s => s.Plan)
+            .Where(s => s.UserId == userId && s.Status == UserSubscriptionStatus.Active && s.EndDate > now && s.Plan.Price > 0)
+            .OrderByDescending(s => s.EndDate)
+            .ToListAsync(ct);
+
     public Task<UserSubscription?> GetCurrentAsync(int userId, DateTime now, CancellationToken ct = default)
         => _context.UserSubscriptions.AsNoTracking()
             .Include(s => s.Plan)
@@ -63,10 +81,10 @@ internal sealed class SubscriptionRepository : ISubscriptionRepository
         var items = await query
             .OrderByDescending(p => p.CreatedAt).ThenByDescending(p => p.TransactionId)
             .Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(p => new { p.TransactionId, PlanName = p.Plan != null ? p.Plan.PlanName : null, p.Amount, p.PaymentMethod, p.TransactionCode, p.Status, p.CreatedAt, p.PaidAt })
+            .Select(p => new { p.TransactionId, PlanName = p.Plan != null ? p.Plan.PlanName : null, p.Amount, p.PaymentMethod, p.TransactionCode, p.Status, p.CreatedAt, p.PaidAt, p.BankCode, p.ProviderResponseCode })
             .ToListAsync(ct);
         return new PagedRows<PaymentRow>(
-            items.Select(p => new PaymentRow(p.TransactionId, p.PlanName, p.Amount, p.PaymentMethod, p.TransactionCode, p.Status.ToString(), p.CreatedAt, p.PaidAt)).ToList(),
+            items.Select(p => new PaymentRow(p.TransactionId, p.PlanName, p.Amount, p.PaymentMethod, p.TransactionCode, p.Status.ToString(), p.CreatedAt, p.PaidAt, p.BankCode, p.ProviderResponseCode)).ToList(),
             total);
     }
 

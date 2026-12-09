@@ -57,6 +57,7 @@ public sealed class PaymentService : IPaymentService
     {
         var userId = _currentUser.RequireUserId();
         var options = RequireConfigured();
+        var returnUrl = ResolveReturnUrl(request.ReturnUrl, options);
 
         var plan = await _subscriptions.GetPlanByIdAsync(request.PlanId, ct) ?? throw new NotFoundException("The plan was not found.");
         if (!plan.IsActive || plan.Price <= 0 || plan.DurationDays <= 0)
@@ -97,7 +98,7 @@ public sealed class PaymentService : IPaymentService
             ["vnp_OrderInfo"] = ToAscii($"Thanh toan goi {plan.PlanName} {plan.DurationDays} ngay"),
             ["vnp_OrderType"] = "other",
             ["vnp_Locale"] = "vn",
-            ["vnp_ReturnUrl"] = options.ReturnUrl,
+            ["vnp_ReturnUrl"] = returnUrl,
             ["vnp_IpAddr"] = _currentUser.IpAddress ?? "127.0.0.1",
             ["vnp_CreateDate"] = VnPaySigner.FormatVietnamTime(now),
             ["vnp_ExpireDate"] = VnPaySigner.FormatVietnamTime(expiresAt),
@@ -109,7 +110,7 @@ public sealed class PaymentService : IPaymentService
     public async Task<VnPayIpnResponse> HandleVnPayIpnAsync(IReadOnlyDictionary<string, string> query, CancellationToken ct = default)
     {
         var options = _options.Value;
-        if (!options.IsConfigured || !VnPaySigner.Verify(query, options.HashSecret))
+        if (!options.CanVerifySignature || !VnPaySigner.Verify(query, options.HashSecret))
         {
             _logger.LogWarning("VNPay IPN rejected: invalid signature.");
             return new VnPayIpnResponse("97", "Invalid signature");
@@ -161,7 +162,9 @@ public sealed class PaymentService : IPaymentService
         PagingRules.Validate(page, pageSize);
         var rows = await _subscriptions.GetPaymentPageAsync(userId, page, pageSize, ct);
         var items = rows.Items
-            .Select(r => new PaymentListItemDto(r.TransactionId, r.PlanName, r.Amount, r.PaymentMethod, r.Status, r.TransactionCode, r.CreatedAt, r.PaidAt))
+            .Select(r => new PaymentListItemDto(
+                r.TransactionId, r.PlanName, r.Amount, r.PaymentMethod, r.Status, r.TransactionCode, r.CreatedAt, r.PaidAt,
+                r.Status == nameof(PaymentStatus.Failed) ? VnPayResponseCodes.Describe(r.ResponseCode) : null, r.BankCode))
             .ToList();
         return new PagedResult<PaymentListItemDto>(items, page, pageSize, rows.TotalCount);
     }
@@ -207,6 +210,9 @@ public sealed class PaymentService : IPaymentService
             var now = _clock.UtcNow;
             payment.ProviderTransactionNo = TextUtil.TruncateOrNull(query.GetValueOrDefault("vnp_TransactionNo"), 50);
             payment.ProviderResponseCode = TextUtil.TruncateOrNull(responseCode, 10);
+            payment.ProviderTransactionStatus = TextUtil.TruncateOrNull(query.GetValueOrDefault("vnp_TransactionStatus"), 10);
+            payment.BankCode = TextUtil.TruncateOrNull(query.GetValueOrDefault("vnp_BankCode"), 20);
+            payment.ConfirmedBy = requiredUserId is null ? PaymentConfirmedBy.Ipn : PaymentConfirmedBy.Return;
 
             if (success)
             {
@@ -228,29 +234,16 @@ public sealed class PaymentService : IPaymentService
     private async Task ActivateSubscriptionAsync(PaymentTransaction payment, DateTime now, CancellationToken ct)
     {
         var plan = payment.Plan ?? throw new DataStoreException();
-        var current = await _subscriptions.GetCurrentForUpdateAsync(payment.UserId, now, ct);
-        if (current is not null && current.PlanId == plan.PlanId)
+        var subscription = await SubscriptionActivation.ApplyAsync(
+            _subscriptions, payment.UserId, plan.PlanId, plan.DurationDays, SubscriptionSource.Payment, now, ct);
+        if (subscription.SubscriptionId > 0)
         {
-            current.EndDate = current.EndDate.AddDays(plan.DurationDays);
-            payment.SubscriptionId = current.SubscriptionId;
-            return;
+            payment.SubscriptionId = subscription.SubscriptionId; // extended an existing one
         }
-
-        if (current is not null)
+        else
         {
-            current.Status = UserSubscriptionStatus.Expired; // replaced by the newly bought plan
+            payment.Subscription = subscription;
         }
-
-        var subscription = new UserSubscription
-        {
-            UserId = payment.UserId,
-            PlanId = plan.PlanId,
-            StartDate = now,
-            EndDate = now.AddDays(plan.DurationDays),
-            Status = UserSubscriptionStatus.Active,
-        };
-        _subscriptions.AddSubscription(subscription);
-        payment.Subscription = subscription;
     }
 
     private static PaymentResultDto ToResult(PaymentTransaction payment)
@@ -277,6 +270,20 @@ public sealed class PaymentService : IPaymentService
             _ => "The payment failed.",
         },
     };
+
+    /// <summary>The default return URL when none is given; otherwise the URL must be on the allowlist (compared normalized, case-insensitive).</summary>
+    private static string ResolveReturnUrl(string? requested, VnPayOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(requested))
+        {
+            return options.ReturnUrl;
+        }
+
+        var wanted = options.NormalizeReturnUrl(requested);
+        var match = wanted is null ? null : options.AllowedReturnUrlSet().FirstOrDefault(u => options.NormalizeReturnUrl(u) == wanted);
+        return match ?? throw new ValidationException("The return URL is not allowed.",
+            new Dictionary<string, string[]> { ["returnUrl"] = ["The return URL is not on the allowed list."] }, "INVALID_RETURN_URL");
+    }
 
     private VnPayOptions RequireConfigured()
     {

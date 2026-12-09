@@ -127,6 +127,16 @@ public static class AuditActions
     public const string PaymentCreated = "Payment.Created";
     public const string PaymentSucceeded = "Payment.Succeeded";
     public const string PaymentFailed = "Payment.Failed";
+
+    // Admin billing
+    public const string AdminPlanCreated = "Admin.PlanCreated";
+    public const string AdminPlanUpdated = "Admin.PlanUpdated";
+    public const string AdminPlanActivated = "Admin.PlanActivated";
+    public const string AdminPlanDeactivated = "Admin.PlanDeactivated";
+    public const string AdminSubscriptionGranted = "Admin.SubscriptionGranted";
+    public const string AdminSubscriptionExtended = "Admin.SubscriptionExtended";
+    public const string AdminSubscriptionCancelled = "Admin.SubscriptionCancelled";
+    public const string AdminVnPayChecked = "Admin.VnPayChecked";
 }
 
 public sealed class AuditService : IAuditService
@@ -144,6 +154,9 @@ public sealed class AuditService : IAuditService
         => Record(action, userId, success ? AuditResults.Success : AuditResults.Failure, entityId is null ? null : entityType ?? "User", entityId);
 
     public void Record(string action, int? userId, string result, string? entityType, int? entityId)
+        => Record(action, userId, result, entityType, entityId, null);
+
+    public void Record(string action, int? userId, string result, string? entityType, int? entityId, string? details)
         => _repository.Add(new AuditLog
         {
             UserId = userId,
@@ -152,6 +165,7 @@ public sealed class AuditService : IAuditService
             EntityId = entityId,
             Ipaddress = Truncate(_currentUser.IpAddress, 45),
             Result = TextUtil.Truncate(result, 20),
+            Details = TextUtil.TruncateOrNull(details, 1000),
         });
 
     private static string? Truncate(string? value, int max)

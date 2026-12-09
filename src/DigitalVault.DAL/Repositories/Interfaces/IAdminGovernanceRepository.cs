@@ -16,7 +16,8 @@ public sealed record AdminAuditLogRow(
     int? EntityId,
     string Result,
     string? IpAddress,
-    string? EntityName = null);
+    string? EntityName = null,
+    string? Details = null);
 
 public interface IAdminGovernanceRepository
 {

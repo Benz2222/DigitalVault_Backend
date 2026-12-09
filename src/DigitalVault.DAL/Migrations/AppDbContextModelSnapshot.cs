@@ -110,6 +110,10 @@ namespace DigitalVault.DAL.Migrations
                         .IsUnicode(false)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("Details")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<int?>("EntityId")
                         .HasColumnType("integer");
 
@@ -1259,9 +1263,19 @@ namespace DigitalVault.DAL.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<string>("BankCode")
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<Guid>("ConcurrencyStamp")
                         .IsConcurrencyToken()
                         .HasColumnType("uuid");
+
+                    b.Property<string>("ConfirmedBy")
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1290,6 +1304,11 @@ namespace DigitalVault.DAL.Migrations
                         .HasMaxLength(50)
                         .IsUnicode(false)
                         .HasColumnType("character varying(50)");
+
+                    b.Property<string>("ProviderTransactionStatus")
+                        .HasMaxLength(10)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(10)");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -1325,6 +1344,8 @@ namespace DigitalVault.DAL.Migrations
 
                     b.ToTable("PAYMENT_TRANSACTIONS", null, t =>
                         {
+                            t.HasCheckConstraint("CK_PAYMENT_TRANSACTIONS_ConfirmedBy", "(\"ConfirmedBy\" IS NULL OR \"ConfirmedBy\" IN ('Ipn', 'Return', 'Admin'))");
+
                             t.HasCheckConstraint("CK_PAYMENT_TRANSACTIONS_Status", "\"Status\" IN ('Pending', 'Success', 'Failed')");
                         });
                 });
@@ -1757,6 +1778,9 @@ namespace DigitalVault.DAL.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("PlanId");
 
                     b.HasIndex(new[] { "PlanName" }, "UQ_SUBSCRIPTION_PLANS_PlanName")
@@ -1774,7 +1798,8 @@ namespace DigitalVault.DAL.Migrations
                             MaxStorageBytes = 52428800L,
                             MaxVaults = 1,
                             PlanName = "Free",
-                            Price = 0m
+                            Price = 0m,
+                            UpdatedAt = new DateTime(2026, 12, 1, 0, 0, 0, 0, DateTimeKind.Utc)
                         },
                         new
                         {
@@ -1785,7 +1810,8 @@ namespace DigitalVault.DAL.Migrations
                             MaxStorageBytes = 2147483648L,
                             MaxVaults = 10,
                             PlanName = "Premium",
-                            Price = 99000m
+                            Price = 99000m,
+                            UpdatedAt = new DateTime(2026, 12, 1, 0, 0, 0, 0, DateTimeKind.Utc)
                         });
                 });
 
@@ -1975,11 +2001,20 @@ namespace DigitalVault.DAL.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime>("EndDate")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("PlanId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<DateTime>("StartDate")
                         .HasColumnType("timestamp with time zone");
@@ -2001,7 +2036,9 @@ namespace DigitalVault.DAL.Migrations
 
                     b.ToTable("USER_SUBSCRIPTIONS", null, t =>
                         {
-                            t.HasCheckConstraint("CK_USER_SUBSCRIPTIONS_Status", "\"Status\" IN ('Active', 'Expired')");
+                            t.HasCheckConstraint("CK_USER_SUBSCRIPTIONS_Source", "\"Source\" IN ('Payment', 'AdminGrant')");
+
+                            t.HasCheckConstraint("CK_USER_SUBSCRIPTIONS_Status", "\"Status\" IN ('Active', 'Expired', 'Cancelled')");
                         });
                 });
 

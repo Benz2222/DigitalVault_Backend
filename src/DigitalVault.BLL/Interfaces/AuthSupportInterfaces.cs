@@ -25,6 +25,10 @@ public interface IAuditService
     /// <param name="entityType">Target entity type (e.g. Vault, HandoverRequest).</param>
     /// <param name="entityId">Target entity id.</param>
     void Record(string action, int? userId, string result, string? entityType, int? entityId);
+
+    /// <summary>Same as the overload above with a short free-text <paramref name="details"/> (for example an Admin reason; never a secret). Implementations that do not store details ignore it.</summary>
+    void Record(string action, int? userId, string result, string? entityType, int? entityId, string? details)
+        => Record(action, userId, result, entityType, entityId);
 }
 
 public enum PasswordCheck

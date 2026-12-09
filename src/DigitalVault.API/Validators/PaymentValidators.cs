@@ -8,5 +8,6 @@ public sealed class CreateVnPayPaymentRequestValidator : AbstractValidator<Creat
     public CreateVnPayPaymentRequestValidator()
     {
         RuleFor(x => x.PlanId).GreaterThan(0);
+        RuleFor(x => x.ReturnUrl).MaximumLength(500);
     }
 }

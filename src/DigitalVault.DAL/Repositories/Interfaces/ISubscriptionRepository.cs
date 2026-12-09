@@ -11,7 +11,9 @@ public sealed record PaymentRow(
     string? TransactionCode,
     string Status,
     DateTime CreatedAt,
-    DateTime? PaidAt);
+    DateTime? PaidAt,
+    string? BankCode = null,
+    string? ResponseCode = null);
 
 /// <summary>
 /// Plans, subscriptions and payment transactions. Every query that loads something for a user takes the user id, so another
@@ -24,6 +26,17 @@ public interface ISubscriptionRepository
     Task<SubscriptionPlan?> GetPlanByIdAsync(int planId, CancellationToken ct = default);
 
     Task<SubscriptionPlan?> GetPlanByNameAsync(string planName, CancellationToken ct = default);
+
+    /// <summary>The free plan (price 0), by price and not by name so an Admin may rename it; untracked.</summary>
+    Task<SubscriptionPlan?> GetFreePlanAsync(CancellationToken ct = default);
+
+    /// <summary>Tracked plan for editing, or null.</summary>
+    Task<SubscriptionPlan?> GetPlanForUpdateAsync(int planId, CancellationToken ct = default);
+
+    void AddPlan(SubscriptionPlan plan);
+
+    /// <summary>Tracked Active, not yet ended subscriptions of the user whose plan is paid (price above 0), latest end first.</summary>
+    Task<IReadOnlyList<UserSubscription>> ListCurrentPaidForUpdateAsync(int userId, DateTime now, CancellationToken ct = default);
 
     /// <summary>The user's Active subscription whose end date is after <paramref name="now"/> (latest end first), with its plan; untracked.</summary>
     Task<UserSubscription?> GetCurrentAsync(int userId, DateTime now, CancellationToken ct = default);

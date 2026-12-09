@@ -3,7 +3,7 @@ using DigitalVault.DAL.Entities;
 namespace DigitalVault.DAL.Repositories.Interfaces;
 
 /// <summary>One audit row as the actor sees it (own activity).</summary>
-public sealed record ActivityRow(long LogId, DateTime Timestamp, string Action, string? EntityType, int? EntityId, string Result, string? IpAddress);
+public sealed record ActivityRow(long LogId, DateTime Timestamp, string Action, string? EntityType, int? EntityId, string Result, string? IpAddress, string? EntityName = null);
 
 /// <summary>One audit row about a vault; the actor's name only (no email, no IP address of other people).</summary>
 public sealed record VaultAccessRow(long LogId, DateTime Timestamp, string Action, string? EntityType, int? EntityId, string Result, int? ActorUserId, string? ActorName);
@@ -13,7 +13,7 @@ public interface IAuditLogRepository
 {
     void Add(AuditLog entry);
 
-    /// <summary>Rows whose actor is <paramref name="userId"/>, newest first.</summary>
+    /// <summary>Rows whose actor is <paramref name="userId"/>, newest first. <c>EntityName</c> is resolved in batch and only for entities owned by <paramref name="userId"/> (else null).</summary>
     Task<PagedRows<ActivityRow>> GetUserPageAsync(int userId, int page, int pageSize, CancellationToken ct = default);
 
     /// <summary>

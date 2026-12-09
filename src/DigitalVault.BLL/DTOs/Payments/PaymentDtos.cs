@@ -27,7 +27,8 @@ public sealed record MySubscriptionDto(
     DateTime? EndDate,
     PlanUsageDto Usage);
 
-public sealed record CreateVnPayPaymentRequest(int PlanId);
+/// <param name="ReturnUrl">Optional: where VNPay sends the browser afterwards; must be one of the allowed return URLs (<c>INVALID_RETURN_URL</c> otherwise). Default: the configured one.</param>
+public sealed record CreateVnPayPaymentRequest(int PlanId, string? ReturnUrl = null);
 
 /// <summary>Send the customer's browser to <c>PaymentUrl</c>. The URL is signed and valid until <c>ExpiresAt</c>.</summary>
 public sealed record VnPayPaymentDto(long TransactionId, string PaymentUrl, decimal Amount, DateTime ExpiresAt);
@@ -53,7 +54,9 @@ public sealed record PaymentListItemDto(
     string Status,
     string? TransactionCode,
     DateTime CreatedAt,
-    DateTime? PaidAt);
+    DateTime? PaidAt,
+    string? FailureReason = null,
+    string? BankCode = null);
 
 /// <summary>The exact body VNPay expects from the IPN endpoint (property names are PascalCase on purpose).</summary>
 public sealed record VnPayIpnResponse(

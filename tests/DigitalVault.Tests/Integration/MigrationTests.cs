@@ -32,7 +32,7 @@ public sealed class MigrationTests : IAsyncLifetime
 
         Assert.Empty(await ctx.Database.GetPendingMigrationsAsync());
         var applied = (await ctx.Database.GetAppliedMigrationsAsync()).ToList();
-        Assert.Equal(7, applied.Count);
+        Assert.Equal(8, applied.Count);
         Assert.Contains("InitialCreate", applied[0]);
         Assert.Contains("AddAuthOtpAndSecurityStamp", applied[1]);
         Assert.Contains("AddTwoFactorSessionsAndExternalLogins", applied[2]);
@@ -40,6 +40,7 @@ public sealed class MigrationTests : IAsyncLifetime
         Assert.Contains("AddExecutorLegalHandoverSchema", applied[4]);
         Assert.Contains("AddAdminAndDocSignatureSchema", applied[5]);
         Assert.Contains("AddVnPaySubscriptions", applied[6]);
+        Assert.Contains("AdminBilling", applied[7]);
         Assert.False(ctx.Database.HasPendingModelChanges(), "The model differs from the last migration snapshot: add a migration.");
 
         var roles = await ctx.Roles.AsNoTracking().OrderBy(r => r.RoleId).Select(r => r.RoleName).ToListAsync();

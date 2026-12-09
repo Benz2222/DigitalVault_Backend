@@ -33,7 +33,7 @@ public sealed class PlanLimitService : IPlanLimitService
                 current.StartDate, current.EndDate);
         }
 
-        var free = await _subscriptions.GetPlanByNameAsync(PlanNames.Free, ct);
+        var free = await _subscriptions.GetFreePlanAsync(ct);
         return free is null
             ? new EffectivePlan(0, PlanNames.Free, true, FreePlanDefaults.MaxVaults, FreePlanDefaults.MaxStorageBytes, null, null)
             : new EffectivePlan(free.PlanId, free.PlanName, true, free.MaxVaults, free.MaxStorageBytes, null, null);

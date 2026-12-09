@@ -21,5 +21,8 @@ public partial class AuditLog : IAppendOnly
 
     public string Result { get; set; } = null!;
 
+    /// <summary>Optional short human-readable context (for example an Admin's reason). Never put secrets here.</summary>
+    public string? Details { get; set; }
+
     public virtual User? User { get; set; }
 }
