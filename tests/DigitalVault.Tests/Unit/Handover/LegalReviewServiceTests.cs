@@ -333,19 +333,27 @@ public sealed class LegalReviewServiceTests
     }
 
     [Fact]
-    public async Task ApproveAsync_MissingActiveDeathCertificate_Throws422CannotApprove()
+    public async Task ApproveAsync_WithoutDeathCertificate_SucceedsAndSignsWithNullCertHash()
     {
-        var (sut, handovers, verifications, vaults, assignments, _, _, _, _, _, clock, storage, encryption, _) =
+        var (sut, handovers, verifications, vaults, assignments, _, _, _, _, _, clock, storage, encryption, signingKeys) =
             CreateSut(verifierUserId: 101);
 
-        var (_, req, _, _, _) = SeedPendingLegalCase(
+        var (_, req, verification, _, _) = SeedPendingLegalCase(
             vaults, handovers, verifications, assignments, storage, encryption, clock.UtcNow, withDeathCert: false);
 
-        var ex = await Assert.ThrowsAsync<BusinessRuleException>(() =>
-            sut.ApproveAsync(req.RequestId, new ApproveCaseRequest("Trying without cert")));
+        var result = await sut.ApproveAsync(req.RequestId, new ApproveCaseRequest("Approved without cert"));
 
-        Assert.Equal(LegalReviewService.CannotApproveCode, ex.Code);
-        Assert.Equal(HandoverRequestStatus.Pending_Legal, req.Status);
+        Assert.Equal("Approved", result.CaseStatus);
+        Assert.Equal(LegalVerificationStatus.Approved, verification.Status);
+        Assert.NotNull(result.Signature);
+        var key = Assert.Single(verifications.SigningKeys);
+        Assert.True(signingKeys.VerifySignature(
+            key.PublicKeyPem,
+            result.Signature!.SignedPayload,
+            result.Signature.SignatureData,
+            result.Signature.SignedContentHash));
+        using var payload = System.Text.Json.JsonDocument.Parse(result.Signature.SignedPayload);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, payload.RootElement.GetProperty("deathCertificateSha256").ValueKind);
     }
 
     [Fact]

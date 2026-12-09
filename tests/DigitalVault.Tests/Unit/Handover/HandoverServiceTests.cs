@@ -288,17 +288,21 @@ public sealed class HandoverServiceTests
     }
 
     [Fact]
-    public async Task SubmitForLegalReviewAsync_WithoutDeathCertificate_Throws409()
+    public async Task SubmitForLegalReviewAsync_WithoutDeathCertificate_SucceedsAndTransitionsToPendingLegal()
     {
-        var (sut, handovers, assignments, _, vaults, _, _, _, _, _, clock, _, encryption) =
+        var (sut, handovers, assignments, verifications, vaults, _, audit, _, _, _, clock, _, encryption) =
             CreateSut(currentUserId: 20);
         var (vault, _, _, executor) = SeedActiveVaultWithExecutor(vaults, assignments, encryption, clock.UtcNow);
         var req = SeedOpenRequest(handovers, vault, executor, HandoverRequestStatus.Draft, clock.UtcNow);
+        verifications.Candidates.Add(new VerifierCandidateSnapshot(
+            101, "Verifier 1", "v1@test.dev", UserStatus.Active, null, true, false, 0, true));
 
-        var ex = await Assert.ThrowsAsync<ConflictException>(() =>
-            sut.SubmitForLegalReviewAsync(req.RequestId, new SubmitHandoverRequest(null)));
+        var submitted = await sut.SubmitForLegalReviewAsync(req.RequestId, new SubmitHandoverRequest("Submitting without death cert"));
 
-        Assert.Equal("HANDOVER_MISSING_DEATH_CERTIFICATE", ex.Code);
+        Assert.Equal("Pending_Legal", submitted.Status);
+        Assert.NotNull(submitted.SubmittedAt);
+        Assert.Single(verifications.Verifications, v => v.RequestId == req.RequestId);
+        Assert.Contains(audit.Entries, e => e.Action == AuditActions.HandoverSubmitted && e.Result == AuditResults.Success);
     }
 
     [Theory]

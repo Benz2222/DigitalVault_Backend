@@ -26,7 +26,7 @@ public sealed class SigningKeyService : ISigningKeyService
         string CaseNumber,
         int VerificationId,
         int Round,
-        string DeathCertificateSha256,
+        string? DeathCertificateSha256,
         int VerifierId,
         DateTime SignedAt);
 
@@ -52,7 +52,7 @@ public sealed class SigningKeyService : ISigningKeyService
         string caseNumber,
         int verificationId,
         int round,
-        string deathCertificateSha256,
+        string? deathCertificateSha256,
         int verifierId,
         DateTime signedAt,
         CancellationToken ct = default)
