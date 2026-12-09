@@ -385,4 +385,57 @@ public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBa
             Assert.Contains(expected, auditActions);
         }
     }
+
+    [Fact]
+    public async Task Given_NoDeathCertificate_When_ExecutorSubmitsLegalApprovesAndReleases_Then_Succeeds()
+    {
+        var (owner, ownerToken) = await SeedAndLoginAsync("Owner NoCert", "ownernocert", RoleNames.Owner);
+        var (executor, executorToken) = await SeedAndLoginAsync("Exec NoCert", "execnocert", RoleNames.Executor);
+        var (_, verifierToken) = await SeedAndLoginAsync("Verifier NoCert", "vernocert", RoleNames.LegalVerifier);
+        var (ben, _) = await SeedAndLoginAsync("Ben NoCert", "bennocert", RoleNames.Beneficiary);
+
+        var vault = await SeedVaultAsync(owner.UserId, "Living Handover Vault", [(ben.UserId, 100.00m)]);
+
+        var nominateResp = await PutJsonAsync(
+            $"/api/v1/vaults/{vault.VaultId}/executor",
+            new { executorUserId = executor.UserId },
+            ownerToken);
+        Assert.Equal(HttpStatusCode.OK, nominateResp.StatusCode);
+        var assignmentId = (await JsonAsync(nominateResp)).GetProperty("assignmentId").GetInt32();
+
+        Assert.Equal(HttpStatusCode.OK,
+            (await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/accept", null, executorToken)).StatusCode);
+
+        var openResp = await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/handover-cases", null, executorToken);
+        Assert.Equal(HttpStatusCode.Created, openResp.StatusCode);
+        var caseId = (await JsonAsync(openResp)).GetProperty("caseId").GetInt32();
+
+        // Submit directly without uploading a DeathCertificate
+        var submitResp = await PostJsonAsync(
+            $"/api/v1/executor/cases/{caseId}/submit",
+            new { note = "Owner authorized handover without death certificate." },
+            executorToken);
+        Assert.Equal(HttpStatusCode.OK, submitResp.StatusCode);
+        Assert.Equal("Pending_Legal", (await JsonAsync(submitResp)).GetProperty("status").GetString());
+
+        var legalDetail = await JsonAsync(await GetAsync($"/api/v1/legal/cases/{caseId}", verifierToken));
+        var version = legalDetail.GetProperty("version").GetString();
+
+        var approveResp = await PostJsonAsync(
+            $"/api/v1/legal/cases/{caseId}/approve",
+            new { comment = "Approved without death certificate.", version },
+            verifierToken);
+        Assert.Equal(HttpStatusCode.OK, approveResp.StatusCode);
+        var approved = await JsonAsync(approveResp);
+        Assert.Equal("Approved", approved.GetProperty("caseStatus").GetString());
+        using var payload = System.Text.Json.JsonDocument.Parse(approved.GetProperty("signature").GetProperty("signedPayload").GetString()!);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, payload.RootElement.GetProperty("deathCertificateSha256").ValueKind);
+
+        var releaseResp = await PostJsonAsync(
+            $"/api/v1/executor/cases/{caseId}/release",
+            new { note = "Release grants without death certificate." },
+            executorToken);
+        Assert.Equal(HttpStatusCode.OK, releaseResp.StatusCode);
+        Assert.Equal("In_Progress", (await JsonAsync(releaseResp)).GetProperty("status").GetString());
+    }
 }

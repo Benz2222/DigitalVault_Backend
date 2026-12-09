@@ -78,6 +78,30 @@ public sealed class SigningKeyAndSignatureTests
     }
 
     [Fact]
+    public async Task SignApprovalAsync_WithoutDeathCertificate_SerializesNullCertHashAndProducesValidSignature()
+    {
+        var verifications = new FakeLegalVerificationRepository();
+        var encryption = CreateEncryption();
+        var tx = new FakeTransactionManager();
+        var sut = new SigningKeyService(verifications, encryption, tx);
+        var signedAt = new DateTime(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc);
+
+        var signature = await sut.SignApprovalAsync(
+            requestId: 11,
+            caseNumber: "HC-2026-000011",
+            verificationId: 4,
+            round: 1,
+            deathCertificateSha256: null,
+            verifierId: 101,
+            signedAt: signedAt);
+
+        var signingKey = Assert.Single(verifications.SigningKeys);
+        using var doc = JsonDocument.Parse(signature.SignedPayload);
+        Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("deathCertificateSha256").ValueKind);
+        Assert.True(sut.VerifySignature(signingKey.PublicKeyPem, signature.SignedPayload, signature.SignatureData, signature.SignedContentHash));
+    }
+
+    [Fact]
     public async Task SignApprovalAsync_RotatesExpiredKey_IncrementingKeyVersion()
     {
         var verifications = new FakeLegalVerificationRepository();

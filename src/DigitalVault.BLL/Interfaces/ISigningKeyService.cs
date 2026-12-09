@@ -10,7 +10,7 @@ public interface ISigningKeyService
         string caseNumber,
         int verificationId,
         int round,
-        string deathCertificateSha256,
+        string? deathCertificateSha256,
         int verifierId,
         DateTime signedAt,
         CancellationToken ct = default);

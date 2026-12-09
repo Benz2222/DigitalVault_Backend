@@ -223,12 +223,6 @@ public sealed class LegalReviewService : ILegalReviewService
             var approvedStatus = HandoverStateMachine.EnsureCanTransition(handover.Status, HandoverAction.VerifierApprove);
 
             var activeDeathCert = await _handoverRequests.GetActiveDeathCertificateAsync(caseId, token);
-            if (activeDeathCert is null)
-            {
-                throw new BusinessRuleException(
-                    "Cannot approve handover case without an active death certificate.",
-                    CannotApproveCode);
-            }
 
             var activeAllocations = await _vaults.GetActiveAllocationsForVaultAsync(handover.VaultId, token);
             if (activeAllocations.Count == 0)
@@ -243,7 +237,7 @@ public sealed class LegalReviewService : ILegalReviewService
                 handover.CaseNumber,
                 latestVerification.VerificationId,
                 latestVerification.Round,
-                activeDeathCert.Sha256,
+                activeDeathCert?.Sha256,
                 actorId,
                 now,
                 token);
