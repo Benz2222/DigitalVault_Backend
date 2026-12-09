@@ -435,7 +435,8 @@ public sealed class AdminBillingPlanRiskTests : BillingRiskTestBase
         // A paid plan created inactive is hidden from Owners and cannot be bought until activated.
         var hiddenId = await CreatePlanAsync(admin, NewPlan("Hidden", isActive: false));
         var (_, token) = await NewOwnerAsync();
-        Assert.DoesNotContain("Hidden", (await GetAsync("/api/v1/subscription-plans", token)).Content.ReadAsStringAsync().Result);
+        var ownerPlans = await (await GetAsync("/api/v1/subscription-plans", token)).Content.ReadAsStringAsync();
+        Assert.DoesNotContain("Hidden", ownerPlans);
         await AssertProblemAsync(await PostJsonAsync("/api/v1/payments/vnpay", new { planId = hiddenId }, token), 422, "PLAN_NOT_PURCHASABLE");
     }
 
