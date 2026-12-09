@@ -43,7 +43,7 @@ public sealed class ActivityService : IActivityService
         PagingRules.Validate(page, pageSize);
         var rows = await _audit.GetUserPageAsync(userId, page, pageSize, ct);
         var items = rows.Items
-            .Select(r => new ActivityEntryDto(r.LogId, r.Timestamp, r.Action, r.EntityType, r.EntityId, r.Result, r.IpAddress))
+            .Select(r => new ActivityEntryDto(r.LogId, r.Timestamp, r.Action, r.EntityType, r.EntityId, r.Result, r.IpAddress, r.EntityName))
             .ToList();
         return new PagedResult<ActivityEntryDto>(items, page, pageSize, rows.TotalCount);
     }

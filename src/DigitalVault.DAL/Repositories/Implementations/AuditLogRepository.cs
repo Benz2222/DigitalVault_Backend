@@ -25,7 +25,16 @@ internal sealed class AuditLogRepository : IAuditLogRepository
             .Skip((page - 1) * pageSize).Take(pageSize)
             .Select(l => new ActivityRow(l.LogId, l.Timestamp, l.Action, l.EntityType, l.EntityId, l.Result, l.Ipaddress))
             .ToListAsync(ct);
-        return new PagedRows<ActivityRow>(items, total);
+
+        var names = await AuditEntityNameResolver.ResolveAsync(
+            _context, items.Select(i => (i.EntityType, i.EntityId)), scopeUserId: userId, ct);
+        var named = items
+            .Select(i => i.EntityType is not null && i.EntityId.HasValue
+                && names.TryGetValue((i.EntityType, i.EntityId.Value), out var name)
+                ? i with { EntityName = name }
+                : i)
+            .ToList();
+        return new PagedRows<ActivityRow>(named, total);
     }
 
     public async Task<PagedRows<VaultAccessRow>> GetVaultAccessPageAsync(

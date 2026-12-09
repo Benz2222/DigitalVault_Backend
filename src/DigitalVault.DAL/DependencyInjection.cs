@@ -62,6 +62,7 @@ public static class DependencyInjection
         services.AddScoped<IAdminUserRepository, AdminUserRepository>();
         services.AddScoped<IAdminHandoverRepository, AdminHandoverRepository>();
         services.AddScoped<IAdminGovernanceRepository, AdminGovernanceRepository>();
+        services.AddScoped<IAdminBillingRepository, AdminBillingRepository>();
         services.AddScoped<IFileStorage, DbFileStorage>();
         return services;
     }

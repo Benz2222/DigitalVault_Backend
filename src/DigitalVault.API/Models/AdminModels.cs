@@ -23,3 +23,23 @@ public sealed record AdminAuditLogFilterQuery(
     DateTime? To = null,
     int Page = 1,
     int PageSize = 20);
+
+public sealed record AdminPaymentFilterQuery(
+    string? Status = null,
+    int? PlanId = null,
+    int? UserId = null,
+    string? Search = null,
+    string? TransactionCode = null,
+    DateTime? From = null,
+    DateTime? To = null,
+    int Page = 1,
+    int PageSize = 20);
+
+public sealed record AdminSubscriptionFilterQuery(
+    int? PlanId = null,
+    string? Status = null,
+    string? Search = null,
+    DateTime? From = null,
+    DateTime? To = null,
+    int Page = 1,
+    int PageSize = 20);

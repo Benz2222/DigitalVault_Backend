@@ -70,6 +70,22 @@ internal sealed partial class SqlDialect
         where TEnum : struct, Enum
         => In(column, Enum.GetNames<TEnum>());
 
+    /// <summary>
+    /// Statement that moves the identity sequence of <paramref name="table"/>.<paramref name="column"/> up to the current maximum
+    /// (rows seeded with explicit ids do not advance it on PostgreSQL), or null when the provider needs nothing.
+    /// </summary>
+    public string? AdvanceIdentityToMax(string table, string column)
+    {
+        if (_open != '"')
+        {
+            return null;
+        }
+
+        var t = Col(table);
+        var c = Col(column);
+        return $"SELECT setval(pg_get_serial_sequence('{t}', '{column}'), COALESCE((SELECT MAX({c}) FROM {t}), 1), (SELECT MAX({c}) FROM {t}) IS NOT NULL)";
+    }
+
     public string Eq(string column, string value) => $"{Col(column)} = {Literal(value)}";
 
     public string NotEq(string column, string value) => $"{Col(column)} <> {Literal(value)}";

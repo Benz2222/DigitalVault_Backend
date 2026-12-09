@@ -4,7 +4,7 @@ using DigitalVault.DAL.Enums;
 
 namespace DigitalVault.DAL.Entities;
 
-public partial class UserSubscription : IHasConcurrencyStamp
+public partial class UserSubscription : IHasCreatedAt, IHasConcurrencyStamp
 {
     public int SubscriptionId { get; set; }
 
@@ -17,6 +17,11 @@ public partial class UserSubscription : IHasConcurrencyStamp
     public DateTime EndDate { get; set; }
 
     public UserSubscriptionStatus Status { get; set; }
+
+    /// <summary>Payment (bought through VNPay) or AdminGrant.</summary>
+    public SubscriptionSource Source { get; set; }
+
+    public DateTime CreatedAt { get; set; }
 
     public Guid ConcurrencyStamp { get; set; }
 

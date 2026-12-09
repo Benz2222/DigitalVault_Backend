@@ -123,3 +123,82 @@ public sealed class AdminAuditLogFilterQueryValidator : AbstractValidator<AdminA
         RuleFor(x => x.PageSize).InclusiveBetween(1, 100);
     }
 }
+
+public sealed class AdminPaymentFilterQueryValidator : AbstractValidator<AdminPaymentFilterQuery>
+{
+    public AdminPaymentFilterQueryValidator()
+    {
+        RuleFor(x => x.Status).MaximumLength(20);
+        RuleFor(x => x.Search).MaximumLength(150);
+        RuleFor(x => x.TransactionCode).MaximumLength(100);
+        RuleFor(x => x.PlanId).GreaterThan(0).When(x => x.PlanId.HasValue);
+        RuleFor(x => x.UserId).GreaterThan(0).When(x => x.UserId.HasValue);
+        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.PageSize).InclusiveBetween(1, 100);
+    }
+}
+
+public sealed class AdminSubscriptionFilterQueryValidator : AbstractValidator<AdminSubscriptionFilterQuery>
+{
+    public AdminSubscriptionFilterQueryValidator()
+    {
+        RuleFor(x => x.Status).MaximumLength(20);
+        RuleFor(x => x.Search).MaximumLength(150);
+        RuleFor(x => x.PlanId).GreaterThan(0).When(x => x.PlanId.HasValue);
+        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.PageSize).InclusiveBetween(1, 100);
+    }
+}
+
+public sealed class CreateSubscriptionPlanRequestValidator : AbstractValidator<CreateSubscriptionPlanRequest>
+{
+    public CreateSubscriptionPlanRequestValidator()
+    {
+        RuleFor(x => x.Name).NotEmpty().MaximumLength(100);
+        RuleFor(x => x.Price).GreaterThanOrEqualTo(0).LessThanOrEqualTo(100_000_000_000m);
+        RuleFor(x => x.DurationDays).InclusiveBetween(0, 3650);
+        RuleFor(x => x.DurationDays).GreaterThan(0).When(x => x.Price > 0);
+        RuleFor(x => x.MaxVaults).GreaterThan(0).LessThanOrEqualTo(100_000);
+        RuleFor(x => x.MaxStorageBytes).GreaterThan(0);
+    }
+}
+
+public sealed class UpdateSubscriptionPlanRequestValidator : AbstractValidator<UpdateSubscriptionPlanRequest>
+{
+    public UpdateSubscriptionPlanRequestValidator()
+    {
+        RuleFor(x => x.Name).NotEmpty().MaximumLength(100);
+        RuleFor(x => x.Price).GreaterThanOrEqualTo(0).LessThanOrEqualTo(100_000_000_000m);
+        RuleFor(x => x.DurationDays).InclusiveBetween(0, 3650);
+        RuleFor(x => x.DurationDays).GreaterThan(0).When(x => x.Price > 0);
+        RuleFor(x => x.MaxVaults).GreaterThan(0).LessThanOrEqualTo(100_000);
+        RuleFor(x => x.MaxStorageBytes).GreaterThan(0);
+    }
+}
+
+public sealed class GrantSubscriptionRequestValidator : AbstractValidator<GrantSubscriptionRequest>
+{
+    public GrantSubscriptionRequestValidator()
+    {
+        RuleFor(x => x.PlanId).GreaterThan(0);
+        RuleFor(x => x.DurationDays).InclusiveBetween(1, 3650).When(x => x.DurationDays.HasValue);
+        RuleFor(x => x.Reason).NotEmpty().MaximumLength(500);
+    }
+}
+
+public sealed class ExtendSubscriptionRequestValidator : AbstractValidator<ExtendSubscriptionRequest>
+{
+    public ExtendSubscriptionRequestValidator()
+    {
+        RuleFor(x => x.Days).InclusiveBetween(1, 3650);
+        RuleFor(x => x.Reason).NotEmpty().MaximumLength(500);
+    }
+}
+
+public sealed class CancelSubscriptionRequestValidator : AbstractValidator<CancelSubscriptionRequest>
+{
+    public CancelSubscriptionRequestValidator()
+    {
+        RuleFor(x => x.Reason).NotEmpty().MaximumLength(500);
+    }
+}

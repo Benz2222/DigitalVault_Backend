@@ -72,5 +72,6 @@ public sealed class AdminAuditService : IAdminAuditService
             row.EntityId,
             row.Result,
             row.IpAddress,
-            row.EntityName);
+            row.EntityName,
+            row.Details);
 }

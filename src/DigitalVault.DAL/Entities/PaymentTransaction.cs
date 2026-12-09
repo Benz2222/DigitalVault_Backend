@@ -31,6 +31,15 @@ public partial class PaymentTransaction : IHasCreatedAt, IHasUpdatedAt, IHasConc
     /// <summary>The provider's result code (VNPay <c>vnp_ResponseCode</c>).</summary>
     public string? ProviderResponseCode { get; set; }
 
+    /// <summary>The provider's transaction status (VNPay <c>vnp_TransactionStatus</c>).</summary>
+    public string? ProviderTransactionStatus { get; set; }
+
+    /// <summary>The bank/payment method code reported by the provider (VNPay <c>vnp_BankCode</c>).</summary>
+    public string? BankCode { get; set; }
+
+    /// <summary>Which path finalized the payment (null while Pending).</summary>
+    public PaymentConfirmedBy? ConfirmedBy { get; set; }
+
     public DateTime? PaidAt { get; set; }
 
     /// <summary>When the payment link stops being valid.</summary>

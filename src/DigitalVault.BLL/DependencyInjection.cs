@@ -77,6 +77,8 @@ public static class DependencyInjection
         services.AddScoped<IPlanLimitService, PlanLimitService>();
         services.AddScoped<ISubscriptionService, SubscriptionService>();
         services.AddScoped<IPaymentService, PaymentService>();
+        services.AddScoped<IAdminBillingService, AdminBillingService>();
+        services.AddScoped<IAdminVnPayService, AdminVnPayService>();
         services.AddScoped<BeneficiaryAllocator>();
         services.AddScoped<IVaultService, VaultService>();
         services.AddScoped<IAssetService, AssetService>();

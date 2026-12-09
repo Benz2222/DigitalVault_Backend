@@ -147,6 +147,7 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.Result)
                 .HasMaxLength(20)
                 .IsUnicode(false);
+            entity.Property(e => e.Details).HasMaxLength(1000);
 
             entity.HasOne(d => d.User).WithMany(p => p.AuditLogs)
                 .HasForeignKey(d => d.UserId)
@@ -674,7 +675,12 @@ public partial class AppDbContext : DbContext
             entity.HasKey(e => e.TransactionId);
 
             entity.ToTable("PAYMENT_TRANSACTIONS", t =>
-                t.HasCheckConstraint("CK_PAYMENT_TRANSACTIONS_Status", sql.InEnum<PaymentStatus>(nameof(PaymentTransaction.Status))));
+            {
+                t.HasCheckConstraint("CK_PAYMENT_TRANSACTIONS_Status", sql.InEnum<PaymentStatus>(nameof(PaymentTransaction.Status)));
+                t.HasCheckConstraint(
+                    "CK_PAYMENT_TRANSACTIONS_ConfirmedBy",
+                    SqlDialect.Or(sql.IsNull(nameof(PaymentTransaction.ConfirmedBy)), sql.InEnum<PaymentConfirmedBy>(nameof(PaymentTransaction.ConfirmedBy))));
+            });
 
             entity.HasIndex(e => e.SubscriptionId, "IX_PAYMENT_TRANSACTIONS_SubscriptionId");
 
@@ -701,6 +707,13 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.ProviderResponseCode)
                 .HasMaxLength(10)
                 .IsUnicode(false);
+            entity.Property(e => e.ProviderTransactionStatus)
+                .HasMaxLength(10)
+                .IsUnicode(false);
+            entity.Property(e => e.BankCode)
+                .HasMaxLength(20)
+                .IsUnicode(false);
+            AsString(entity.Property(e => e.ConfirmedBy), 20);
             ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
 
             entity.HasOne(d => d.Plan).WithMany(p => p.PaymentTransactions)
@@ -928,11 +941,13 @@ public partial class AppDbContext : DbContext
                 {
                     PlanId = 1, PlanName = "Free", MaxVaults = 1, MaxStorageBytes = 50L * 1024 * 1024,
                     Price = 0m, DurationDays = 0, IsActive = true, CreatedAt = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+                    UpdatedAt = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
                 },
                 new SubscriptionPlan
                 {
                     PlanId = 2, PlanName = "Premium", MaxVaults = 10, MaxStorageBytes = 2L * 1024 * 1024 * 1024,
                     Price = 99000m, DurationDays = 30, IsActive = true, CreatedAt = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+                    UpdatedAt = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
                 });
         });
 
@@ -1004,13 +1019,17 @@ public partial class AppDbContext : DbContext
             entity.HasKey(e => e.SubscriptionId);
 
             entity.ToTable("USER_SUBSCRIPTIONS", t =>
-                t.HasCheckConstraint("CK_USER_SUBSCRIPTIONS_Status", sql.InEnum<UserSubscriptionStatus>(nameof(UserSubscription.Status))));
+            {
+                t.HasCheckConstraint("CK_USER_SUBSCRIPTIONS_Status", sql.InEnum<UserSubscriptionStatus>(nameof(UserSubscription.Status)));
+                t.HasCheckConstraint("CK_USER_SUBSCRIPTIONS_Source", sql.InEnum<SubscriptionSource>(nameof(UserSubscription.Source)));
+            });
 
             entity.HasIndex(e => e.PlanId, "IX_USER_SUBSCRIPTIONS_PlanId");
 
             entity.HasIndex(e => e.UserId, "IX_USER_SUBSCRIPTIONS_UserId");
 
             AsString(entity.Property(e => e.Status), 20);
+            AsString(entity.Property(e => e.Source), 20);
             ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
 
             entity.HasOne(d => d.Plan).WithMany(p => p.UserSubscriptions)
