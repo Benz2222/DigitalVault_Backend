@@ -713,14 +713,6 @@ public sealed class HandoverService : IHandoverService
 
                 var nextStatus = HandoverStateMachine.EnsureCanTransition(handover.Status, HandoverAction.SubmitForLegalReview);
 
-                var activeDeathCert = await _handoverRequests.GetActiveDeathCertificateAsync(caseId, token);
-                if (activeDeathCert is null)
-                {
-                    throw new ConflictException(
-                        "An active death certificate must be uploaded before submitting for legal review.",
-                        "HANDOVER_MISSING_DEATH_CERTIFICATE");
-                }
-
                 var assignmentResult = await _verifierAssignment.AssignForSubmissionAsync(
                     handover, request.Note, actorId, token);
 
