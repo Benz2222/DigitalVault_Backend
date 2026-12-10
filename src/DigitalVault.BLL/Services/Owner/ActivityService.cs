@@ -64,9 +64,9 @@ public sealed class ActivityService : IActivityService
         }
 
         _ = await _vaults.GetOwnedAsync(vaultId, ownerId, ct) ?? throw new NotFoundException();
-        var rows = await _audit.GetVaultAccessPageAsync(vaultId, fromUtc, toUtc, page, pageSize, ct);
+        var rows = await _audit.GetVaultAccessPageAsync(vaultId, ownerId, fromUtc, toUtc, page, pageSize, ct);
         var items = rows.Items
-            .Select(r => new AccessLogEntryDto(r.LogId, r.Timestamp, r.Action, r.EntityType, r.EntityId, r.Result, r.ActorUserId, r.ActorName))
+            .Select(r => new AccessLogEntryDto(r.LogId, r.Timestamp, r.Action, r.EntityType, r.EntityId, r.Result, r.ActorUserId, r.ActorName, r.EntityName))
             .ToList();
         return new PagedResult<AccessLogEntryDto>(items, page, pageSize, rows.TotalCount);
     }

@@ -38,7 +38,7 @@ internal sealed class AuditLogRepository : IAuditLogRepository
     }
 
     public async Task<PagedRows<VaultAccessRow>> GetVaultAccessPageAsync(
-        int vaultId, DateTime? fromUtc, DateTime? toUtc, int page, int pageSize, CancellationToken ct = default)
+        int vaultId, int ownerId, DateTime? fromUtc, DateTime? toUtc, int page, int pageSize, CancellationToken ct = default)
     {
         // AUDIT_LOGS has no VaultId: match each entity type only against ids of that same type (entity types as written by the vault services).
         var query = _context.AuditLogs.AsNoTracking().Where(l =>
@@ -69,6 +69,15 @@ internal sealed class AuditLogRepository : IAuditLogRepository
             .Select(l => new VaultAccessRow(l.LogId, l.Timestamp, l.Action, l.EntityType, l.EntityId, l.Result,
                 l.UserId, l.User != null ? l.User.FullName : null))
             .ToListAsync(ct);
-        return new PagedRows<VaultAccessRow>(items, total);
+
+        var names = await AuditEntityNameResolver.ResolveAsync(
+            _context, items.Select(i => (i.EntityType, i.EntityId)), scopeUserId: ownerId, ct);
+        var named = items
+            .Select(i => i.EntityType is not null && i.EntityId.HasValue
+                && names.TryGetValue((i.EntityType, i.EntityId.Value), out var name)
+                ? i with { EntityName = name }
+                : i)
+            .ToList();
+        return new PagedRows<VaultAccessRow>(named, total);
     }
 }
