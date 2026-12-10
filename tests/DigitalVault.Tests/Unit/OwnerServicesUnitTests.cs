@@ -84,7 +84,7 @@ public sealed class OwnerServicesUnitTests
 
         public void Add(AuditLog entry) { }
         public Task<PagedRows<ActivityRow>> GetUserPageAsync(int userId, int page, int pageSize, CancellationToken ct = default) => Task.FromResult(UserRows);
-        public Task<PagedRows<VaultAccessRow>> GetVaultAccessPageAsync(int vaultId, DateTime? fromUtc, DateTime? toUtc, int page, int pageSize, CancellationToken ct = default)
+        public Task<PagedRows<VaultAccessRow>> GetVaultAccessPageAsync(int vaultId, int ownerId, DateTime? fromUtc, DateTime? toUtc, int page, int pageSize, CancellationToken ct = default)
         {
             LastFrom = fromUtc;
             LastTo = toUtc;

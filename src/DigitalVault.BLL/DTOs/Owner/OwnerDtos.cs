@@ -12,7 +12,7 @@ public sealed record UpdateProofOfLifeSettingsRequest(int IntervalDays, int Grac
 public sealed record ActivityEntryDto(long Id, DateTime Timestamp, string Action, string? EntityType, int? EntityId, string Result, string? IpAddress, string? EntityName = null);
 
 /// <summary>One audit row about a vault. Only the actor's name is shown (no email, no IP address).</summary>
-public sealed record AccessLogEntryDto(long Id, DateTime Timestamp, string Action, string? EntityType, int? EntityId, string Result, int? ActorUserId, string? ActorName);
+public sealed record AccessLogEntryDto(long Id, DateTime Timestamp, string Action, string? EntityType, int? EntityId, string Result, int? ActorUserId, string? ActorName, string? EntityName = null);
 
 /// <param name="Method">OwnerNominated, SystemRandom or AdminReassigned.</param>
 /// <param name="Status">Pending, Active, Declined, Revoked, Replaced or Completed.</param>

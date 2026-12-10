@@ -30,6 +30,9 @@ public interface IHandoverService
     Task<HandoverCaseSummaryDto> SubmitForLegalReviewAsync(
         int caseId, SubmitHandoverRequest request, CancellationToken ct = default);
 
+    Task<HandoverCaseSummaryDto> CompleteCaseAsync(
+        int caseId, CompleteHandoverRequest? request = null, CancellationToken ct = default);
+
     Task<HandoverCaseSummaryDto> ReleaseCaseAsync(
         int caseId, ReleaseHandoverRequest? request = null, CancellationToken ct = default);
 

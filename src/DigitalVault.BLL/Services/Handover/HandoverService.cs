@@ -856,6 +856,81 @@ public sealed class HandoverService : IHandoverService
         return outcome.Dto;
     }
 
+    public async Task<HandoverCaseSummaryDto> CompleteCaseAsync(
+        int caseId,
+        CompleteHandoverRequest? request = null,
+        CancellationToken ct = default)
+    {
+        var actorId = RequireUserId();
+        var preCheck = await _caseAccess.GetForAssignedExecutorAsync(
+            caseId, actorId, requireActiveAssignment: true, deniedAuditAction: AuditActions.HandoverCompleted, ct: ct);
+        HandoverStateMachine.EnsureCanTransition(preCheck.Status, HandoverAction.CompleteHandover);
+
+        var note = TextUtil.TruncateOrNull(request?.Note?.Trim(), 1000);
+
+        var outcome = await ConcurrencyRetry.RunAsync(3, _ => _tx.ExecuteAsync(async token =>
+        {
+            var now = _clock.UtcNow;
+            var handover = await _handoverRequests.GetByIdForExecutorAsync(caseId, actorId, token)
+                ?? throw new NotFoundException("The requested handover case was not found.");
+
+            var fromStatus = handover.Status;
+            var nextStatus = HandoverStateMachine.EnsureCanTransition(fromStatus, HandoverAction.CompleteHandover);
+
+            handover.Status = nextStatus;
+            handover.CompletedAt = now;
+            handover.Vault.Status = VaultStatus.Closed;
+
+            var openAssignment = await _assignments.GetOpenByVaultAsync(handover.VaultId, token);
+            if (openAssignment is not null)
+            {
+                openAssignment.Status = ExecutorAssignmentStatus.Completed;
+                openAssignment.EndedAt = now;
+                openAssignment.EndReason = "Handover completed.";
+            }
+
+            _handoverRequests.AddStatusHistory(new HandoverStatusHistory
+            {
+                RequestId = handover.RequestId,
+                FromStatus = fromStatus,
+                ToStatus = nextStatus,
+                Action = nameof(HandoverAction.CompleteHandover),
+                ActorUserId = actorId,
+                ActorRole = RoleNames.Executor,
+                Reason = note ?? "Handover completed by executor.",
+                OccurredAt = now,
+            });
+
+            _audit.Record(AuditActions.HandoverCompleted, actorId, AuditResults.Success, "HandoverRequest", handover.RequestId);
+            _audit.Record(AuditActions.VaultClosed, actorId, AuditResults.Success, "Vault", handover.VaultId);
+
+            var emails = new List<EmailMessage>();
+            var message = $"Handover case {handover.CaseNumber} has been completed and the vault is now closed.";
+            _notifications.AddInApp(
+                actorId,
+                "HandoverCompleted",
+                "Handover completed",
+                message,
+                "HandoverRequest",
+                handover.RequestId);
+
+            if (!string.IsNullOrWhiteSpace(handover.Executor?.Email))
+            {
+                emails.Add(_notifications.CreateEmail(
+                    handover.Executor.Email,
+                    $"Handover case {handover.CaseNumber} completed",
+                    message));
+            }
+
+            await _tx.SaveChangesAsync(token);
+            return (Dto: handover.ToSummaryDto(), Emails: emails);
+        }, IsolationLevel.Serializable, ct));
+
+        EnqueueEmails(outcome.Emails);
+        await NotifyStatusChangedAsync(outcome.Dto, ct);
+        return outcome.Dto;
+    }
+
     public async Task<IReadOnlyList<CaseTimelineEntryDto>> GetTimelineAsync(int caseId, CancellationToken ct = default)
     {
         var actorId = RequireUserId();

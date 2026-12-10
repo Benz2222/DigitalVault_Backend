@@ -31,6 +31,14 @@ public sealed class ReleaseHandoverRequestValidator : AbstractValidator<ReleaseH
     }
 }
 
+public sealed class CompleteHandoverRequestValidator : AbstractValidator<CompleteHandoverRequest>
+{
+    public CompleteHandoverRequestValidator()
+    {
+        RuleFor(x => x.Note).MaximumLength(1000);
+    }
+}
+
 public sealed class HandoverCaseFilterQueryValidator : AbstractValidator<HandoverCaseFilterQuery>
 {
     public HandoverCaseFilterQueryValidator()

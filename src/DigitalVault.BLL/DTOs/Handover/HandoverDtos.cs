@@ -118,6 +118,8 @@ public sealed record SubmitHandoverRequest(string? Note);
 
 public sealed record ReleaseHandoverRequest(string? Note = null);
 
+public sealed record CompleteHandoverRequest(string? Note = null);
+
 public sealed record UploadHandoverDocumentRequest(
     Stream Content,
     string FileName,
