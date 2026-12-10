@@ -94,76 +94,32 @@ public sealed class BeneficiaryReceiptService : IBeneficiaryReceiptService
                 "HandoverCase",
                 handoverCase.HandoverId);
 
+            // The vault is NOT closed automatically: the assigned Executor completes the handover manually.
+            // When the last known grant is confirmed, only tell the Executor that they may complete it.
             var emails = new List<EmailMessage>();
-            var autoCompleted = false;
-
             var hasUnreceived = await _handoverRequests.HasUnreceivedCasesAsync(
                 handoverCase.RequestId, handoverCase.HandoverId, token);
 
-            if (!hasUnreceived && handoverCase.Request.Status == HandoverRequestStatus.In_Progress)
+            if (!hasUnreceived
+                && handoverCase.Request.Status == HandoverRequestStatus.In_Progress
+                && handoverCase.Request.ExecutorId.HasValue)
             {
-                var nextRequestStatus = HandoverStateMachine.EnsureCanTransition(
-                    handoverCase.Request.Status, HandoverAction.CompleteHandover);
-
-                handoverCase.Request.Status = nextRequestStatus;
-                handoverCase.Request.CompletedAt = now;
-                handoverCase.Request.Vault.Status = VaultStatus.Closed;
-
-                var openAssignment = await _assignments.GetOpenByVaultAsync(handoverCase.Request.VaultId, token);
-                if (openAssignment is not null)
-                {
-                    openAssignment.Status = ExecutorAssignmentStatus.Completed;
-                    openAssignment.EndedAt = now;
-                    openAssignment.EndReason = "Handover completed.";
-                }
-
-                _handoverRequests.AddStatusHistory(new HandoverStatusHistory
-                {
-                    RequestId = handoverCase.RequestId,
-                    FromStatus = HandoverRequestStatus.In_Progress,
-                    ToStatus = nextRequestStatus,
-                    Action = nameof(HandoverAction.CompleteHandover),
-                    ActorUserId = actorId,
-                    ActorRole = RoleNames.Beneficiary,
-                    Reason = "All beneficiaries confirmed receipt.",
-                    OccurredAt = now,
-                });
-
-                _audit.Record(
-                    AuditActions.HandoverCompleted,
-                    actorId,
-                    AuditResults.Success,
+                var message = $"All beneficiaries have confirmed receipt for handover case {handoverCase.Request.CaseNumber}. You can complete the handover when you consider it done.";
+                _notifications.AddInApp(
+                    handoverCase.Request.ExecutorId.Value,
+                    "AllReceiptsConfirmed",
+                    "All beneficiaries confirmed receipt",
+                    message,
                     "HandoverRequest",
                     handoverCase.RequestId);
 
-                _audit.Record(
-                    AuditActions.VaultClosed,
-                    actorId,
-                    AuditResults.Success,
-                    "Vault",
-                    handoverCase.Request.VaultId);
-
-                if (handoverCase.Request.ExecutorId.HasValue)
+                if (!string.IsNullOrWhiteSpace(handoverCase.Request.Executor?.Email))
                 {
-                    var message = $"All beneficiaries have confirmed receipt for handover case {handoverCase.Request.CaseNumber}. The vault is now closed.";
-                    _notifications.AddInApp(
-                        handoverCase.Request.ExecutorId.Value,
-                        "HandoverCompleted",
-                        "Handover completed",
-                        message,
-                        "HandoverRequest",
-                        handoverCase.RequestId);
-
-                    if (!string.IsNullOrWhiteSpace(handoverCase.Request.Executor?.Email))
-                    {
-                        emails.Add(_notifications.CreateEmail(
-                            handoverCase.Request.Executor.Email,
-                            $"Handover case {handoverCase.Request.CaseNumber} completed",
-                            message));
-                    }
+                    emails.Add(_notifications.CreateEmail(
+                        handoverCase.Request.Executor.Email,
+                        $"Handover case {handoverCase.Request.CaseNumber}: all receipts confirmed",
+                        message));
                 }
-
-                autoCompleted = true;
             }
 
             var dto = new BeneficiaryReceiptDto(
@@ -174,31 +130,16 @@ public sealed class BeneficiaryReceiptService : IBeneficiaryReceiptService
                 handoverCase.Assignment.Asset.AssetName,
                 handoverCase.Status.ToString(),
                 handoverCase.Request.Status.ToString(),
-                autoCompleted,
+                false,
                 receipt.ConfirmationNote,
                 receipt.ConfirmedAt);
 
-            return (
-                Dto: dto,
-                AutoCompleted: autoCompleted,
-                RequestId: handoverCase.RequestId,
-                RequestStatus: handoverCase.Request.Status.ToString(),
-                RequestVersion: handoverCase.Request.ConcurrencyStamp,
-                Emails: emails);
+            return (Dto: dto, Emails: emails);
         }, IsolationLevel.Serializable, ct));
 
         foreach (var email in outcome.Emails)
         {
             _emailDispatcher.Enqueue(email);
-        }
-
-        if (outcome.AutoCompleted)
-        {
-            await _realtime.NotifyCaseStatusChangedAsync(
-                outcome.RequestId,
-                outcome.RequestStatus,
-                outcome.RequestVersion,
-                ct);
         }
 
         return outcome.Dto;

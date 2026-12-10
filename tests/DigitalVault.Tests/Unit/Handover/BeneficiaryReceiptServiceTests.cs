@@ -122,7 +122,7 @@ public sealed class BeneficiaryReceiptServiceTests
     }
 
     [Fact]
-    public async Task ConfirmReceiptAsync_LastGrant_AutoCompletesRequestClosesVaultAndCompletesExecutorAssignment()
+    public async Task ConfirmReceiptAsync_LastGrant_DoesNotCloseVault_ButNotifiesExecutor()
     {
         var (sut, handovers, assignments, notifRepo, audit, emails, _, clock) = CreateSut(currentUserId: 31);
         var (vault, req, execAssign, case1, case2) = BuildReleasedScenario(clock.UtcNow);
@@ -134,15 +134,17 @@ public sealed class BeneficiaryReceiptServiceTests
         var dto = await sut.ConfirmReceiptAsync(2, new ConfirmReceiptRequest(null));
 
         Assert.Equal("Received", dto.GrantStatus);
-        Assert.Equal("Completed", dto.RequestStatus);
-        Assert.True(dto.RequestAutoCompleted);
-        Assert.Equal(HandoverRequestStatus.Completed, req.Status);
-        Assert.Equal(VaultStatus.Closed, vault.Status);
-        Assert.Equal(ExecutorAssignmentStatus.Completed, execAssign.Status);
-        Assert.Single(handovers.Histories);
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.HandoverCompleted);
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.VaultClosed);
-        Assert.Contains(notifRepo.Items, n => n.UserId == 20 && n.Type == "HandoverCompleted");
+        Assert.Equal("In_Progress", dto.RequestStatus);
+        Assert.False(dto.RequestAutoCompleted);
+        Assert.Equal(HandoverRequestStatus.In_Progress, req.Status);
+        Assert.Null(req.CompletedAt);
+        Assert.Equal(VaultStatus.Released, vault.Status);
+        Assert.Equal(ExecutorAssignmentStatus.Active, execAssign.Status);
+        Assert.Empty(handovers.Histories);
+        Assert.Contains(audit.Entries, e => e.Action == AuditActions.BeneficiaryReceiptConfirmed);
+        Assert.DoesNotContain(audit.Entries, e => e.Action == AuditActions.HandoverCompleted);
+        Assert.DoesNotContain(audit.Entries, e => e.Action == AuditActions.VaultClosed);
+        Assert.Contains(notifRepo.Items, n => n.UserId == 20 && n.Type == "AllReceiptsConfirmed");
         Assert.Single(emails.Enqueued);
     }
 

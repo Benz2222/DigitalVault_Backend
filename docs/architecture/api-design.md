@@ -362,7 +362,7 @@ Serialize phân bổ đồng thời: mỗi lần thêm phân bổ làm đổi `C
 | GET | `/executor/cases/{caseId}/documents` | Executor(assigned) | Metadata |
 | GET | `/executor/cases/{caseId}/documents/{documentId}/content` | Executor(assigned) | Download |
 | POST | `/executor/cases/{caseId}/submit` | Executor(assigned) | `{ note }` ⇒ Pending_Legal; hệ thống phân công LegalVerifier |
-| POST | `/executor/cases/{caseId}/complete` | Executor(assigned) | `{ note }` + tùy chọn file CompletionReport; In_Progress → Completed |
+| POST | `/executor/cases/{caseId}/complete` | Executor(assigned) | `{ note? }` (tối đa 1000); In_Progress → Completed, Vault → Closed. Thủ công: Beneficiary xác nhận nhận **không** tự đóng vault; sai trạng thái ⇒ 409 `HANDOVER_INVALID_STATE` |
 
 **Rules:** chi tiết điều kiện từng bước ở `handover-workflow.md`. Executor **không** xem secret/tài liệu asset của Owner. Executor không chọn LegalVerifier.
 

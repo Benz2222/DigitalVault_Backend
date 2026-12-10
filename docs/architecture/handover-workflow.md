@@ -92,7 +92,7 @@ stateDiagram-v2
     Approved --> Released: System tạo BeneficiaryAccessGrants (sau cooling-off)
     Approved --> Cancelled: Admin cancel trong cooling-off
 
-    Released --> Completed: Executor complete / tất cả grants Received
+    Released --> Completed: Executor gọi complete (thủ công)
     Released --> Cancelled: Admin cancel (revoke grants, sự cố nghiêm trọng)
 
     Rejected --> [*]
@@ -206,7 +206,7 @@ Quy tắc truy cập của Beneficiary:
 - Mỗi lần xem/tải ⇒ audit (`Beneficiary.AssetViewed`, `Beneficiary.DocumentDownloaded`); lần đầu set `FirstAccessedAt`.
 - `POST .../receipt` ⇒ `Received`, `ReceivedAt`.
 
-`Released → Completed`: khi mọi grant `Received`, hoặc Executor gọi `complete` (kèm ghi chú/báo cáo). Vault → `Closed`; assignment → `Completed`. Grants vẫn cho phép đọc sau Completed, **không giới hạn thời gian** cho đến khi Admin revoke (R11).
+`Released → Completed`: **chỉ khi Executor được giao gọi `POST /executor/cases/{caseId}/complete`** (ghi chú tùy chọn, tối đa 1000 ký tự) — hệ thống **không tự đóng** khi các Beneficiary xác nhận nhận, vì grant chỉ tồn tại theo từng phân bổ nên "mọi grant Received" không có nghĩa là mọi tài sản đã được bàn giao. Không bắt buộc mọi grant `Received`; khi grant cuối cùng được xác nhận, hệ thống chỉ gửi thông báo (in-app + email) cho Executor để họ cân nhắc complete. Complete: request → `Completed` (+`CompletedAt`), Vault → `Closed`, assignment → `Completed`, ghi status history (ActorRole Executor) + audit `Handover.Completed`/`Vault.Closed` cùng transaction; sai trạng thái (chưa Released, đã Completed...) ⇒ 409 `HANDOVER_INVALID_STATE`; không phải Executor được giao ⇒ 404. Beneficiary vẫn xác nhận nhận được sau Completed. Grants vẫn cho phép đọc sau Completed, **không giới hạn thời gian** cho đến khi Admin revoke (R11).
 
 ## 9. Reject / request additional information / cancel
 

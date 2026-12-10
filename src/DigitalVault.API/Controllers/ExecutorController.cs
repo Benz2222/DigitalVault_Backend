@@ -142,4 +142,15 @@ public sealed class ExecutorController : ControllerBase
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ReleaseHandoverRequest? request,
         CancellationToken ct)
         => Ok(await _handover.ReleaseCaseAsync(caseId, request ?? new ReleaseHandoverRequest(null), ct));
+
+    /// <summary>
+    /// Completes a released handover case (<c>In_Progress</c> -&gt; <c>Completed</c>, Vault -&gt; <c>Closed</c>).
+    /// Done manually by the assigned executor; beneficiaries keep access to their grants afterwards.
+    /// </summary>
+    [HttpPost("cases/{caseId:int}/complete")]
+    public async Task<ActionResult<HandoverCaseSummaryDto>> CompleteCase(
+        int caseId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CompleteHandoverRequest? request,
+        CancellationToken ct)
+        => Ok(await _handover.CompleteCaseAsync(caseId, request ?? new CompleteHandoverRequest(null), ct));
 }

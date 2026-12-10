@@ -15,7 +15,7 @@ namespace DigitalVault.Tests.Integration.Handover;
 /// Active vault -> Owner queries eligible executors & nominates Executor -> Executor accepts -> Open case (ExecutorReport)
 /// -> Upload death certificate (STORED_FILES + magic bytes + supersede) -> Submit -> Legal verify-signature (mock)
 /// + EXE-5 conversation -> Approve (real ECDSA P-256, stops at Approved) -> Executor release (HANDOVER_CASES In_Progress) -> Beneficiary receipt (BEN-4)
-/// -> Auto Completed & Vault Closed -> Timeline & Audit logs.
+/// -> Executor completes manually (Completed & Vault Closed) -> Timeline & Audit logs.
 /// </summary>
 public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBase
 {
@@ -310,8 +310,23 @@ public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBa
         Assert.Equal(HttpStatusCode.OK, receipt2Resp.StatusCode);
         var receipt2 = await JsonAsync(receipt2Resp);
         Assert.Equal("Received", receipt2.GetProperty("grantStatus").GetString());
-        Assert.Equal("Completed", receipt2.GetProperty("requestStatus").GetString());
-        Assert.True(receipt2.GetProperty("requestAutoCompleted").GetBoolean());
+        Assert.Equal("In_Progress", receipt2.GetProperty("requestStatus").GetString());
+        Assert.False(receipt2.GetProperty("requestAutoCompleted").GetBoolean());
+
+        // Receipts never close the vault by themselves.
+        await WithDbAsync(async db =>
+        {
+            Assert.Equal(VaultStatus.Released, (await db.DigitalVaults.SingleAsync(v => v.VaultId == vault.VaultId)).Status);
+            Assert.Equal(HandoverRequestStatus.In_Progress, (await db.HandoverRequests.SingleAsync(r => r.RequestId == caseId)).Status);
+        });
+
+        // 10b. Executor completes the handover manually -> Completed + Vault.Closed + assignment Completed
+        var completeResp = await PostJsonAsync(
+            $"/api/v1/executor/cases/{caseId}/complete",
+            new { note = "All beneficiaries confirmed." },
+            executorToken);
+        Assert.Equal(HttpStatusCode.OK, completeResp.StatusCode);
+        Assert.Equal("Completed", (await JsonAsync(completeResp)).GetProperty("status").GetString());
 
         // Verify final DB state of vault, assignment, and receipts
         await WithDbAsync(async db =>
