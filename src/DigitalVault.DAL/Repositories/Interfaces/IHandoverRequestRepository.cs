@@ -35,6 +35,9 @@ public interface IHandoverRequestRepository
 
     Task<HandoverDocument?> GetActiveDeathCertificateAsync(int requestId, CancellationToken ct = default);
 
+    /// <summary>True when the case has at least one Active document of type DeathCertificate, SupportingEvidence or AdditionalInformation.</summary>
+    Task<bool> HasActiveEvidenceAsync(int requestId, CancellationToken ct = default);
+
     Task<IReadOnlyList<HandoverDocument>> ListDocumentsAsync(int requestId, CancellationToken ct = default);
 
     Task<HandoverDocument?> GetDocumentForRequestAsync(int requestId, int documentId, CancellationToken ct = default);

@@ -287,11 +287,11 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
     }
 
     [Fact]
-    public async Task OwnerHalt_WithStepUpOtp_CancelsCaseBeforeApproved_ResetsVaultAndPol_AndRejectsAfterApproved()
+    public async Task OwnerHalt_WithStepUpOtp_CancelsCaseBeforeRelease_IncludingApproved_ResetsVaultAndPol_AndRejectsAfterRelease()
     {
         var (owner, ownerToken) = await SeedAndLoginAsync("Owner", "owner", RoleNames.Owner);
         var (executor, executorToken) = await SeedAndLoginAsync("Exec", "exec", RoleNames.Executor);
-        var (_, verifierToken) = await SeedAndLoginAsync("Ver", "ver", RoleNames.LegalVerifier);
+        var (verifier, verifierToken) = await SeedAndLoginAsync("Ver", "ver", RoleNames.LegalVerifier);
         var (ben, _) = await SeedAndLoginAsync("Ben", "ben", RoleNames.Beneficiary);
 
         // Seed ProofOfLife row via Owner confirm BEFORE opening a handover case (confirming while a handover is open returns 409 HANDOVER_IN_PROGRESS)
@@ -330,7 +330,7 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
             Assert.True(await db.AuditLogs.AnyAsync(a => a.Action == AuditActions.HandoverHalted && a.EntityId == caseId));
         });
 
-        // Open a second case, approve it (Approved) -> Owner halt must fail with 409 HANDOVER_INVALID_STATE
+        // Open a second case and approve it (Approved, not released yet): the owner can still halt it
         var open2 = await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/handover-cases", null, executorToken);
         var case2Id = (await JsonAsync(open2)).GetProperty("caseId").GetInt32();
         Assert.Equal(HttpStatusCode.Created, (await PostMultipartFileAsync($"/api/v1/executor/cases/{case2Id}/death-certificate", CreateSamplePdfBytes(), "c2.pdf", "application/pdf", executorToken)).StatusCode);
@@ -341,16 +341,40 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync("/api/v1/owner/step-up/request", null, ownerToken)).StatusCode);
         var otp2 = Mail.LastCodeFor(owner.Email);
 
-        var haltAfterApproveResp = await PostJsonAsync(
+        var haltApproved = await PostJsonAsync(
             $"/api/v1/owner/handover-cases/{case2Id}/halt",
-            new { reason = "Too late", otpCode = otp2 },
+            new { reason = "Still alive", otpCode = otp2 },
             ownerToken);
-        await AssertProblemAsync(haltAfterApproveResp, 409, "HANDOVER_INVALID_STATE");
+        Assert.Equal(HttpStatusCode.OK, haltApproved.StatusCode);
+        var haltedApproved = await JsonAsync(haltApproved);
+        Assert.Equal("Cancelled", haltedApproved.GetProperty("status").GetString());
+        Assert.Equal("Active", haltedApproved.GetProperty("vaultStatus").GetString());
+
+        // The verifier who approved the halted case is told (case 2 was Approved, so there was no pending review)
+        await WithDbAsync(async db => Assert.True(await db.Notifications.AnyAsync(n =>
+            n.UserId == verifier.UserId && n.Type == "HandoverHalted" && n.RelatedEntityId == case2Id)));
+
+        // A third case that is approved AND released (In_Progress) can no longer be halted by the owner
+        var open3 = await PostJsonAsync($"/api/v1/executor/assignments/{assignmentId}/handover-cases", null, executorToken);
+        var case3Id = (await JsonAsync(open3)).GetProperty("caseId").GetInt32();
+        Assert.Equal(HttpStatusCode.Created, (await PostMultipartFileAsync($"/api/v1/executor/cases/{case3Id}/death-certificate", CreateSamplePdfBytes(), "c3.pdf", "application/pdf", executorToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync($"/api/v1/executor/cases/{case3Id}/submit", new { note = "s" }, executorToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync($"/api/v1/legal/cases/{case3Id}/approve", new { comment = "ok" }, verifierToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync($"/api/v1/executor/cases/{case3Id}/release", new { note = "go" }, executorToken)).StatusCode);
+
+        Time.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync("/api/v1/owner/step-up/request", null, ownerToken)).StatusCode);
+        var otp3 = Mail.LastCodeFor(owner.Email);
+        var haltReleased = await PostJsonAsync(
+            $"/api/v1/owner/handover-cases/{case3Id}/halt",
+            new { reason = "Too late", otpCode = otp3 },
+            ownerToken);
+        await AssertProblemAsync(haltReleased, 409, "HANDOVER_INVALID_STATE");
         _ = vaultId;
     }
 
     [Fact]
-    public async Task DeclineAndSevenDayTimeout_RandomlyAssignReplacementExecutor()
+    public async Task AssignmentTimeoutDoesNotRandomize_ButCaseDeclineAndTimeoutDoReplaceTheExecutor()
     {
         var (owner, ownerToken) = await SeedAndLoginAsync("Owner", "owner", RoleNames.Owner);
         var (exec1, _) = await SeedAndLoginAsync("Exec 1", "exec1", RoleNames.Executor);
@@ -369,7 +393,7 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
         var firstAssignId = nominated.GetProperty("assignmentId").GetInt32();
         var firstExecId = nominated.GetProperty("executorId").GetInt32();
 
-        // Advance clock past 7-day accept SLA -> ProcessExpiredAssignmentsAsync expires firstAssign and randoms a replacement
+        // Advance clock past 7-day accept SLA -> the assignment expires, NO replacement is picked, the owner is told
         Time.Advance(TimeSpan.FromDays(7) + TimeSpan.FromMinutes(5));
         using (var scope = Factory.Services.CreateScope())
         {
@@ -378,26 +402,16 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
             Assert.Equal(1, expiredCount);
         }
 
-        var secondAssign = await WithDbAsync(async db =>
+        await WithDbAsync(async db =>
         {
             var expired = await db.ExecutorAssignments.SingleAsync(a => a.ExecutorAssignmentId == firstAssignId);
             Assert.Equal(ExecutorAssignmentStatus.Declined, expired.Status);
             Assert.Equal("Accept SLA expired", expired.EndReason);
-
-            var open = await db.ExecutorAssignments.SingleAsync(a =>
-                a.VaultId == vault.VaultId && a.Status == ExecutorAssignmentStatus.Pending);
-            Assert.NotEqual(firstExecId, open.ExecutorId);
-            Assert.Equal(ExecutorAssignmentMethod.SystemRandom, open.AssignmentMethod);
-            Assert.Equal(3, open.CandidatePoolSize);
-            return open;
+            Assert.Single(await db.ExecutorAssignments.Where(a => a.VaultId == vault.VaultId).ToListAsync());
+            Assert.True(await db.Notifications.AnyAsync(n => n.UserId == owner.UserId && n.Type == "ExecutorAcceptExpired"));
         });
 
-        // Re-login after 7-day jump (JWT expired), second executor accepts, and ProofOfLife overdue opens Pending_Executor case
-        var secondUser = new[] { exec1, exec2, exec3, exec4 }.Single(u => u.UserId == secondAssign.ExecutorId);
-        var secondToken = await LoginTokenAsync(secondUser.Email);
-        Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync($"/api/v1/executor/assignments/{secondAssign.ExecutorAssignmentId}/accept", null, secondToken)).StatusCode);
-
-        // Advance past ProofOfLife (90 + 30 days) -> trigger DeadManSwitch Pending_Executor case
+        // Advance past ProofOfLife (90 + 30 days) -> trigger DeadManSwitch case; only now the system picks a random verified professional
         Time.Advance(TimeSpan.FromDays(121));
         using (var scope = Factory.Services.CreateScope())
         {
@@ -406,11 +420,22 @@ public sealed class HandoverSecurityAndWorkflowIntegrationTests : HandoverIntegr
             Assert.Equal(1, triggered);
         }
 
+        var secondAssign = await WithDbAsync(async db =>
+        {
+            var open = await db.ExecutorAssignments.SingleAsync(a =>
+                a.VaultId == vault.VaultId && a.Status == ExecutorAssignmentStatus.Pending);
+            Assert.NotEqual(firstExecId, open.ExecutorId);
+            Assert.Equal(ExecutorAssignmentMethod.SystemRandom, open.AssignmentMethod);
+            Assert.Equal(3, open.CandidatePoolSize);
+            return open;
+        });
+        var secondUser = new[] { exec1, exec2, exec3, exec4 }.Single(u => u.UserId == secondAssign.ExecutorId);
+        var secondToken = await LoginTokenAsync(secondUser.Email);
+
         var caseId = await WithDbAsync(db =>
             db.HandoverRequests.Where(r => r.VaultId == vault.VaultId).Select(r => r.RequestId).SingleAsync());
 
-        // Second executor declines the Pending_Executor case -> system randomly assigns a 3rd eligible executor
-        secondToken = await LoginTokenAsync(secondUser.Email);
+        // The random executor declines the Pending_Executor case -> system randomly assigns another eligible executor
         var declineCaseResp = await PostJsonAsync(
             $"/api/v1/executor/cases/{caseId}/decline",
             new { reason = "Conflict of interest" },

@@ -43,6 +43,7 @@ public static class ServiceCollectionExtensions
         services.AddOptions<ReverseProxySettings>().BindConfiguration(ReverseProxySettings.SectionName).ValidateOnStart();
         services.AddOptions<HandoverOptions>().BindConfiguration(HandoverOptions.SectionName).ValidateOnStart();
         services.AddOptions<ProofOfLifeOptions>().BindConfiguration(ProofOfLifeOptions.SectionName).ValidateOnStart();
+        services.AddOptions<FrontendOptions>().BindConfiguration(FrontendOptions.SectionName).ValidateOnStart();
 
         // Env values pasted on hosting dashboards often carry a trailing newline/space. Trimming here (before validation) is safe:
         // SMTP keys and VNPay secrets never have meaningful surrounding whitespace, so trimming the password/secret is fine.
@@ -73,6 +74,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<RateLimitSettings>, RateLimitSettingsValidator>();
         services.AddSingleton<IValidateOptions<HandoverOptions>, HandoverOptionsValidator>();
         services.AddSingleton<IValidateOptions<ProofOfLifeOptions>, ProofOfLifeOptionsValidator>();
+        services.AddSingleton<IValidateOptions<FrontendOptions>, FrontendOptionsValidator>();
 
         services.AddSingleton<DevelopmentDefaults>();
         services.AddSingleton<IPostConfigureOptions<JwtOptions>>(sp => sp.GetRequiredService<DevelopmentDefaults>());

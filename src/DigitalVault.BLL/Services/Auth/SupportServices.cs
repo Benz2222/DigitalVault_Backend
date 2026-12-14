@@ -70,6 +70,13 @@ public static class AuditActions
     public const string ExecutorReassigned = "Executor.Reassigned";
     public const string ExecutorTimedOut = "Executor.TimedOut";
 
+    // Invitations (the token is never recorded)
+    public const string InvitationCreated = "Invitation.Created";
+    public const string InvitationRevoked = "Invitation.Revoked";
+    public const string InvitationAccepted = "Invitation.Accepted";
+    public const string InvitationDeclined = "Invitation.Declined";
+    public const string InvitationExpired = "Invitation.Expired";
+
     // Handover workflow
     public const string HandoverOpened = "Handover.Opened";
     public const string HandoverAccepted = "Handover.Accepted";

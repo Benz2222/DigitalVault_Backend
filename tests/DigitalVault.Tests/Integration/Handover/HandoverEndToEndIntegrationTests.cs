@@ -402,7 +402,7 @@ public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBa
     }
 
     [Fact]
-    public async Task Given_NoDeathCertificate_When_ExecutorSubmitsLegalApprovesAndReleases_Then_Succeeds()
+    public async Task Given_OnlySupportingEvidence_When_ExecutorSubmitsLegalApprovesAndReleases_Then_Succeeds()
     {
         var (owner, ownerToken) = await SeedAndLoginAsync("Owner NoCert", "ownernocert", RoleNames.Owner);
         var (executor, executorToken) = await SeedAndLoginAsync("Exec NoCert", "execnocert", RoleNames.Executor);
@@ -425,7 +425,18 @@ public sealed class HandoverEndToEndIntegrationTests : HandoverIntegrationTestBa
         Assert.Equal(HttpStatusCode.Created, openResp.StatusCode);
         var caseId = (await JsonAsync(openResp)).GetProperty("caseId").GetInt32();
 
-        // Submit directly without uploading a DeathCertificate
+        // No document at all: submit is refused and the case stays Draft
+        var refused = await PostJsonAsync($"/api/v1/executor/cases/{caseId}/submit", new { note = "Nothing uploaded." }, executorToken);
+        await AssertProblemAsync(refused, 422, "EVIDENCE_REQUIRED");
+        await WithDbAsync(async db => Assert.Equal(
+            HandoverRequestStatus.Draft, (await db.HandoverRequests.SingleAsync(r => r.RequestId == caseId)).Status));
+
+        // SupportingEvidence alone (no DeathCertificate) is enough
+        var evidence = await PostMultipartFileAsync(
+            $"/api/v1/executor/cases/{caseId}/documents", CreateSamplePngBytes(), "note.png", "image/png", executorToken,
+            new Dictionary<string, string> { ["documentType"] = "SupportingEvidence" });
+        Assert.Equal(HttpStatusCode.Created, evidence.StatusCode);
+
         var submitResp = await PostJsonAsync(
             $"/api/v1/executor/cases/{caseId}/submit",
             new { note = "Owner authorized handover without death certificate." },

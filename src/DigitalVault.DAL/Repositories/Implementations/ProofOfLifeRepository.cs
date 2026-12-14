@@ -76,5 +76,15 @@ internal sealed class ProofOfLifeRepository : IProofOfLifeRepository
             .ToListAsync(ct);
     }
 
+    public Task<List<int>> GetOwnerIdsWithActiveVaultAndNoRowAsync(int batchSize, CancellationToken ct = default)
+        => _context.DigitalVaults.AsNoTracking()
+            .Where(v => v.Status == VaultStatus.Active
+                && !_context.ProofOfLives.Any(p => p.UserId == v.OwnerId))
+            .Select(v => v.OwnerId)
+            .Distinct()
+            .OrderBy(id => id)
+            .Take(batchSize)
+            .ToListAsync(ct);
+
     public void Add(ProofOfLife row) => _context.ProofOfLives.Add(row);
 }

@@ -24,7 +24,7 @@
 
 | Actor | Vai trò trong workflow |
 | --- | --- |
-| Owner | Chuẩn bị vault (asset, beneficiary, phân bổ), chỉ định Executor (tùy chọn; không có bước kích hoạt vault, vault tạo ra là `Active`), xác nhận còn sống; có thể **halt** case trước khi Approved |
+| Owner | Chuẩn bị vault (asset, beneficiary, phân bổ), chỉ định Executor (tùy chọn; không có bước kích hoạt vault, vault tạo ra là `Active`), xác nhận còn sống; có thể **halt** case trước khi release (kể cả khi đã `Approved`, chưa `In_Progress`) |
 | Executor | Nhận phân công vault; báo tử/mở case; tiếp nhận case do hệ thống mở; **duy nhất** được nộp giấy chứng tử & bằng chứng; gửi thẩm định; hoàn tất |
 | LegalVerifier | Được hệ thống phân công; Approve / Reject / Request additional info |
 | Beneficiary | Liên kết tài khoản với lời mời; sau Released xem đúng phần được cấp; xác nhận đã nhận |
@@ -40,6 +40,7 @@
 ```mermaid
 stateDiagram-v2
     [*] --> PendingAcceptance: Owner nominate / System random
+    [*] --> Active: Executor nhận lời mời qua email (Owner mời)
     PendingAcceptance --> Active: Executor accept
     PendingAcceptance --> Declined: Executor decline / quá SLA
     Active --> Revoked: Owner thu hồi (vault chưa bàn giao)
@@ -51,7 +52,11 @@ stateDiagram-v2
     Completed --> [*]
 ```
 
-Mỗi khi assignment kết thúc mà vault vẫn cần Executor (vault Active hoặc case đang mở) ⇒ hệ thống tạo assignment mới (Owner nominate nếu đã chọn người khác, ngược lại random). Mọi assignment cũ được giữ làm lịch sử.
+Khi assignment kết thúc:
+- **Trong case đang mở** ⇒ hệ thống random assignment mới (vẫn là người duy nhất xử lý được case).
+- **Ngoài case** (Owner thu hồi, Executor từ chối assignment, quá hạn trả lời mà chưa có case) ⇒ **không random ngay**; hệ thống thông báo Owner (in-app + email) "vault chưa có executor, hãy mời bằng email hoặc chọn người khác". Revoke luôn thành công kể cả khi không có chuyên gia nào.
+
+Mọi assignment cũ được giữ làm lịch sử.
 
 ### 2.2 Handover case (cấp hồ sơ bàn giao)
 
@@ -75,10 +80,10 @@ stateDiagram-v2
     [*] --> CollectingEvidence: Executor báo tử (ExecutorReport)
 
     PendingExecutorAcceptance --> CollectingEvidence: Executor accept
-    PendingExecutorAcceptance --> PendingExecutorAcceptance: Executor decline / quá SLA → random Executor mới
+    PendingExecutorAcceptance --> PendingExecutorAcceptance: Executor decline case / quá SLA của case → random Executor mới
     PendingExecutorAcceptance --> Cancelled: Owner halt / Admin cancel
 
-    CollectingEvidence --> PendingLegalReview: Executor submit (có DeathCertificate) → System phân công Verifier
+    CollectingEvidence --> PendingLegalReview: Executor submit (có bằng chứng Active) → System phân công Verifier
     CollectingEvidence --> Cancelled: Owner halt / Admin cancel
 
     PendingLegalReview --> Approved: Verifier approve
@@ -90,7 +95,7 @@ stateDiagram-v2
     AdditionalInfoRequested --> Cancelled: Owner halt / Admin cancel
 
     Approved --> Released: System tạo BeneficiaryAccessGrants (sau cooling-off)
-    Approved --> Cancelled: Admin cancel trong cooling-off
+    Approved --> Cancelled: Owner halt (chưa release) / Admin cancel
 
     Released --> Completed: Executor gọi complete (thủ công)
     Released --> Cancelled: Admin cancel (revoke grants, sự cố nghiêm trọng)
@@ -102,19 +107,21 @@ stateDiagram-v2
 
 ## 4. Executor assignment
 
+Có **hai cách** có Executor: (1) Owner **mời một user bất kỳ qua email** (§4.4) — người đó không cần hồ sơ chuyên gia; (2) **chuyên gia đã được Admin xác minh** — Owner chọn theo `userId` (`PUT /vaults/{id}/executor`) hoặc hệ thống random. Role `Executor` do server cấp khi người được mời chấp nhận (vẫn 5 role).
+
 ### 4.1 Eligibility rules (`ExecutorEligibilityRules`)
 
-Một user **đủ điều kiện** làm Executor cho vault V khi **tất cả** đúng:
+Một **chuyên gia** đủ điều kiện làm Executor cho vault V (random pool, danh sách `GET /owner/executors/eligible`, nominate theo userId, admin reassign chỉ định user) khi **tất cả** đúng:
 
 1. Có role `Executor`.
 2. `Users.Status = Active`, `EmailConfirmed = true`, không đang lockout.
-3. Có `ProfessionalProfile` **đã được Admin xác minh** (`VerifiedAt` not null) và `IsAcceptingCases = true`.
+3. Có `ProfessionalProfile` với `ProfessionType = Executor` **đã được Admin xác minh** (`VerifiedAt` not null) và `IsAcceptingCases = true`.
 4. Không phải Owner của V.
 5. Không phải Beneficiary của V (không trùng `LinkedUserId`, không trùng email beneficiary).
 6. Số assignment `PendingAcceptance`/`Active` hiện có < `MaxActiveCases` (profile, mặc định từ `Executor.MaxActiveCases`).
 7. Chưa từng `Declined`/`Revoked`/`Replaced` với chính vault V (tránh random lại người đã từ chối).
 
-Áp dụng **giống nhau** cho cả nominate của Owner (kiểm tra lại khi PUT) và random. Eligibility được **kiểm tra lại** tại các thời điểm quan trọng (mở case, accept case); mất điều kiện ⇒ Replaced + random người mới.
+Áp dụng **giống nhau** cho cả nominate của Owner (kiểm tra lại khi PUT) và random. Điều kiện "chuyên gia đã xác minh" (3) và "chưa từng kết thúc assignment với V" (7) **chỉ áp dụng khi chọn chuyên gia**. Khi **kiểm tra lại** có hai mức: (a) người đang giữ assignment **Active** (mở case bởi Executor, accept case, proof-of-life trigger) chỉ kiểm tra tài khoản/quan hệ (điều kiện 1, 2, 4, 5) — **không** áp dụng 3, 6, 7, kể cả `IsAcceptingCases`/capacity, vì Executor được mời không có profile và việc đã nhận không nên bị đổi vì Executor tắt nhận việc; (b) chuyên gia được Owner chọn đang **accept assignment Pending** vẫn bị kiểm tra `IsAcceptingCases` và capacity (6) nhưng không kiểm tra lại (3) và (7). Mất điều kiện ở proof-of-life trigger ⇒ Replaced + random người mới; assignment còn `Pending` lúc trigger ⇒ Replaced + random.
 
 ### 4.2 Owner nominate
 
@@ -122,7 +129,7 @@ Một user **đủ điều kiện** làm Executor cho vault V khi **tất cả**
 
 ### 4.3 System random
 
-Kích hoạt khi: (a) hồ sơ bàn giao được mở mà vault chưa có assignment hiệu lực (vault không còn bước activate, từ 03/12/2026); (b) Executor decline/quá SLA và Owner không chọn người khác trong `Executor.AcceptSlaDays`; (c) Owner thu hồi Executor khi vault Active; (d) case cần Executor mới; (e) Admin reassign không chỉ định người.
+Kích hoạt khi: (a) hồ sơ bàn giao được mở (proof-of-life quá hạn) mà vault chưa có assignment hiệu lực; (d) case đang mở cần Executor mới (Executor decline/quá hạn trong case); (e) Admin reassign không chỉ định người. **Không** random khi Owner thu hồi Executor, Executor từ chối assignment hoặc assignment quá hạn trả lời mà chưa có case (xem §2.1: chỉ thông báo Owner).
 
 Thuật toán (trong transaction `Serializable` hoặc `UPDLOCK` trên vault):
 
@@ -132,7 +139,14 @@ Thuật toán (trong transaction `Serializable` hoặc `UPDLOCK` trên vault):
 4. Tạo assignment `Method=SystemRandom`, `CandidatePoolSize=count`, `AssignedByUserId=null`, `Status=PendingAcceptance`.
 5. Audit `Executor.RandomAssigned` với `Details = { candidatePoolSize, selectedUserId, trigger }`; notify Executor & Owner.
 
-Không bao giờ chọn từ toàn bộ Users; không tự cấp role Executor cho ai.
+Không bao giờ chọn từ toàn bộ Users; random chỉ trong **chuyên gia Executor đã xác minh** và không tự cấp role Executor cho ai. Khi mở case bằng proof-of-life, lời mời Executor đang `Pending` bị thu hồi (`Revoked`) trước khi áp dụng random.
+
+### 4.4 Mời Executor qua email (`INVITATIONS`)
+
+- Owner: `POST /vaults/{vaultId}/executor-invitations { email }` (hết hạn sau 7 ngày). Vault phải sửa được và không có case mở; email của chính Owner ⇒ 422 `CANNOT_INVITE_SELF`; đã có assignment Pending/Active ⇒ 409 `EXECUTOR_ALREADY_ASSIGNED` (Owner phải revoke trước). Lời mời `Pending` cũ bị thay (`Revoked`) bởi lời mời mới (cũng là gửi lại/đổi email). Chống spam (đếm từ `INVITATIONS`): cùng Owner + cùng email trong 60 giây ⇒ 409 `INVITATION_COOLDOWN` (email khác không bị chặn); quá 20 lời mời trong 24 giờ của một Owner ⇒ 422 `INVITATION_DAILY_LIMIT`. Mọi lần thu hồi (kể cả ngầm: bị thay, nominate, xóa vault, proof-of-life mở case) đều ghi audit `Invitation.Revoked` (actor null khi do hệ thống). Phản hồi **không tiết lộ** email có tài khoản hay đủ điều kiện hay không. Token 32 byte CSPRNG, chỉ lưu SHA-256, chỉ nằm trong link email (`Frontend:InvitationUrl?token=...`); không log, không audit, không trả qua API.
+- Người được mời (đăng nhập bằng đúng email đã xác minh, role nào cũng được): xem danh sách, `accept`/`decline`. Lời mời của email khác ⇒ 404. Trang landing dùng `POST /invitations/lookup { token }` (ẩn danh, giới hạn tốc độ) để hiển thị lời mời trước khi đăng nhập/đăng ký.
+- **Accept** (một transaction `Serializable`): vault `Active`/`Draft` và không có case mở, chưa có assignment mở (409); user `Active`, không phải Owner, không phải Beneficiary `Active` của vault, không có role `Admin`/`LegalVerifier` (422 `EXECUTOR_NOT_ELIGIBLE`). Capacity/`IsAcceptingCases` và assignment cũ đã kết thúc **không** áp dụng (cùng quy tắc mức (a) ở §4.1). Thêm role `Executor` nếu thiếu (role đọc lại từ DB mỗi request nên token cũ dùng được, không đổi security stamp), tạo `ExecutorAssignment` `Active` ngay (`OwnerNominated`), audit, thông báo Owner (in-app + email).
+- Owner `DELETE` lời mời `Pending` ⇒ 204; nominate chuyên gia (`PUT /vaults/{id}/executor`), xóa vault, hoặc mở case bằng proof-of-life ⇒ lời mời `Pending` bị thu hồi. `HandoverTimeoutJob` chuyển lời mời quá hạn sang `Expired` và thông báo Owner.
 
 ## 5. Mở case
 
@@ -144,7 +158,7 @@ Không bao giờ chọn từ toàn bộ Users; không tự cấp role Executor c
 
 Khi mở case (một transaction): tạo HandoverCase + CaseStatusHistory + AuditLog `Handover.Opened`; Vault → `UnderHandover`; notify **Owner (email + in-app)** để Owner có thể halt nếu còn sống, notify Executor. Beneficiary **chưa** được thông báo ở bước này.
 
-Proof-of-life: nhắc trước hạn → `Warning` khi quá `NextDueAt` (nhắc thêm) → `Triggered` khi quá grace ⇒ mở case. Quá hạn **không phải bằng chứng tử vong**, chỉ khởi động quy trình.
+Proof-of-life **tự bắt đầu**: tạo vault đầu tiên ⇒ tạo dòng `PROOF_OF_LIFE` của Owner trong cùng transaction (mặc định theo runtime policy, `LastPingAt = now`); Owner đã có vault Active mà chưa có dòng được `ProofOfLifeJob` tạo dòng bắt đầu từ lúc job chạy (không mở case ngay). Proof-of-life: nhắc trước hạn → `Warning` khi quá `NextDueAt` (nhắc thêm) → `Triggered` khi quá grace ⇒ mở case. Quá hạn **không phải bằng chứng tử vong**, chỉ khởi động quy trình.
 
 ## 6. Death certificate submission
 
@@ -167,7 +181,7 @@ Xử lý: mã hóa & lưu file → `HandoverDocument(DocumentType=DeathCertifica
 
 ### 7.1 Submit
 
-`POST /executor/cases/{caseId}/submit` — điều kiện: Executor được giao, case `CollectingEvidence`/`AdditionalInfoRequested`, có **DeathCertificate Active**. Xử lý:
+`POST /executor/cases/{caseId}/submit` — điều kiện: Executor được giao, case `CollectingEvidence`/`AdditionalInfoRequested`, có **ít nhất một tài liệu Active** loại `DeathCertificate`, `SupportingEvidence` hoặc `AdditionalInformation` (không bắt buộc giấy chứng tử; thiếu ⇒ 422 `EVIDENCE_REQUIRED`, trạng thái giữ nguyên, kiểm tra trước khi phân công verifier). Xử lý:
 
 1. Phân công verifier (`LegalVerifierAssignmentService`):
    - Vòng đầu: random CSPRNG trong tập **eligible**: role `LegalVerifier`, Active, không lockout, profile đã xác minh & đang nhận việc, số case `PendingLegalReview` < max, **không** phải Owner/Beneficiary/Executor của vault.
@@ -184,7 +198,7 @@ Chỉ verifier được giao của vòng hiện tại, case `PendingLegalReview`
 
 | Quyết định | Điều kiện | Kết quả |
 | --- | --- | --- |
-| Approve | Có DeathCertificate Active; vault còn ≥1 asset có allocation Active | → `Approved` → `Released` (xem §8) |
+| Approve | Có ít nhất một tài liệu bằng chứng Active (như §7.1, thiếu ⇒ 422 `EVIDENCE_REQUIRED`); vault còn ≥1 asset có allocation Active | → `Approved` → `Released` (xem §8) |
 | Request info | `comment` bắt buộc | → `AdditionalInfoRequested`; notify Executor |
 | Reject | `comment` bắt buộc | → `Rejected` (terminal); vault → `Active`; assignment Executor giữ Active; notify Executor & Owner. Executor có thể mở case mới khi có bằng chứng mới |
 
@@ -214,7 +228,7 @@ Quy tắc truy cập của Beneficiary:
 | --- | --- | --- |
 | Request info | Verifier | Executor thêm `AdditionalInformation`/DeathCertificate mới rồi submit lại (Round mới) |
 | Reject | Verifier | Case đóng; vault trở lại Active; có thể mở case mới |
-| Owner halt | Owner (step-up OTP) | Mọi trạng thái **trước** Approved ⇒ `Cancelled`; ProofOfLife reset về Active; audit + notify Executor/Verifier/Admin |
+| Owner halt | Owner (step-up OTP) | Mọi trạng thái **trước** `In_Progress` (kể cả `Approved`) ⇒ `Cancelled`; ProofOfLife reset về Active; audit + notify Executor/Verifier/Admin |
 | Executor decline case | Executor | Assignment `Declined`/`Replaced` ⇒ random Executor mới, case về `PendingExecutorAcceptance` |
 | Executor quá SLA | System (`HandoverTimeoutJob`) | Như decline |
 | Admin cancel | Admin (lý do bắt buộc) | Bất kỳ trạng thái chưa terminal; nếu đã Released ⇒ grants `Revoked` |
@@ -233,4 +247,4 @@ Quy tắc truy cập của Beneficiary:
 2. Beneficiary truy cập **không giới hạn thời gian** sau `Completed`, đến khi Admin revoke (R11).
 3. Tham số mặc định: `Executor.AcceptSlaDays = 7`, `Executor.MaxActiveCases = 10` (R10); ProofOfLife **90 ngày + 30 ngày ân hạn**, chỉ mở hồ sơ, không tự bàn giao (R6).
 4. Beneficiary được **mời qua email**, chưa cần tài khoản; khi Released mà chưa liên kết thì nhận email và phải đăng ký/đăng nhập đúng email để liên kết (R3).
-5. Owner được **halt** hồ sơ ở mọi trạng thái trước Approved, bắt buộc step-up OTP (R4).
+5. Owner được **halt** hồ sơ ở mọi trạng thái trước khi release (kể cả `Approved`), bắt buộc step-up OTP (R4).

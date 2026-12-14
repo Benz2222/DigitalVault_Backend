@@ -25,7 +25,8 @@
 | `EncryptionKey` | `EncryptionKeys` | `ENCRYPTION_KEYS` | Khóa mã hóa (đã wrap) **theo tài sản**, unique `(AssetId, KeyVersion)` |
 | `BeneficiaryAssignment` | `BeneficiaryAssignments` | `BENEFICIARY_ASSIGNMENTS` | Phân bổ % tài sản cho người thụ hưởng |
 | `ExecutorAssignment` | `ExecutorAssignments` | `EXECUTOR_ASSIGNMENTS` | Phân công Executor cho kho |
-| `ProofOfLife` | `ProofOfLives` | `PROOF_OF_LIFE` | Lịch xác nhận còn sống (dead-man switch) |
+| `ProofOfLife` | `ProofOfLives` | `PROOF_OF_LIFE` | Lịch xác nhận còn sống (dead-man switch); tạo tự động khi Owner tạo vault đầu tiên (hoặc do job bù) |
+| `Invitation` | `Invitations` | `INVITATIONS` | Lời mời qua email (hiện chỉ `Executor`): `Email` đã chuẩn hóa, `TokenHash` (SHA-256, unique), `Status` Pending/Accepted/Declined/Revoked/Expired + CHECK; unique có filter `(VaultId, InvitationType)` khi `Pending`; index `Email`. Migration `AddInvitations` |
 | `HandoverRequest` | `HandoverRequests` | `HANDOVER_REQUESTS` | Hồ sơ bàn giao cấp kho, gắn Executor |
 | `HandoverCase` | `HandoverCases` | `HANDOVER_CASES` | Hồ sơ con theo từng phân bổ → **quyền truy cập của Beneficiary** |
 | `HandoverDocument` | `HandoverDocuments` | `HANDOVER_DOCUMENTS` | Giấy chứng tử + bằng chứng do Executor nộp |
@@ -74,6 +75,8 @@
 | Entity | R/W | Dùng để |
 | --- | --- | --- |
 | `Vault` | W | Tạo (Active)/sửa/đóng kho (scope theo `OwnerId`); `ConcurrencyStamp` = `version` |
+| `ProofOfLife` | W | Tạo vault ⇒ tạo dòng của Owner nếu chưa có (cùng transaction; mặc định theo runtime policy, `LastPingAt = now`) |
+| `Invitation` | W | Đóng vault ⇒ lời mời Executor `Pending` → `Revoked` |
 | `DigitalAsset` | W | Tạo/sửa/thu hồi tài sản |
 | `AssetDocument` | W | Upload/tải/thu hồi file (mã hóa). Metadata only; `StoragePath` = khóa ngẫu nhiên trỏ `StoredFile`, không lộ ra API; tối đa 20 Active/asset; xóa vault/asset ⇒ Active → `Revoked` |
 | `StoredFile` | R/W | **Bảng mới `STORED_FILES`** (`StorageKey` PK, `Content` bytea đã mã hóa, `CreatedAt`; không FK, insert-only) qua `IFileStorage`; ghi cùng transaction với metadata; list không bao giờ đọc `Content`. Dùng lại được cho giấy chứng tử (Executor) |
@@ -108,13 +111,18 @@
 | `BeneficiaryAssignment` | R | Loại người đang là Beneficiary của kho (xung đột lợi ích) |
 | `Vault` | R | Kiểm tra quyền Owner, trạng thái kho |
 | `Notification`, `AuditLog` | W | Báo Executor/Owner; audit cách chọn (chỉ định/random) |
+| `ProfessionalProfile` | R | Random / danh sách / nominate theo userId / admin reassign chỉ định user chỉ chọn **chuyên gia Executor đã xác minh** (`ProfessionType = Executor`, `VerifiedAt` not null); kiểm tra lại người đang giữ assignment **không** cần profile |
+| `Invitation` | W | Owner mời Executor qua email (thay lời mời `Pending` cũ: `Revoked`, flush trước khi insert vì unique index); chấp nhận/từ chối/hết hạn/thu hồi (nominate chuyên gia, xóa vault, proof-of-life mở case) |
+| `ExecutorAssignment` | W | Chấp nhận lời mời ⇒ tạo `Active` ngay (`OwnerNominated`); revoke/decline/quá hạn ngoài case **không** random, chỉ thông báo Owner |
+| `User.Roles` | W | Chấp nhận lời mời thêm role `Executor` nếu thiếu |
 
 ### Luồng 6 — Xác nhận còn sống & dead-man switch (Sprint 6) · OWN-3, EXE-1
 | Entity | R/W | Dùng để |
 | --- | --- | --- |
-| `ProofOfLife` | W | Owner bấm "Tôi còn sống" / đổi cài đặt (đã implement đợt 4; dòng tạo ở lần confirm hoặc lưu cài đặt đầu tiên); job đổi Warning/Triggered (chưa làm) |
-| `Vault` | R | Lấy các kho Active của Owner khi quá hạn |
+| `ProofOfLife` | W | Owner bấm "Tôi còn sống" / đổi cài đặt; **tạo vault** tạo dòng nếu chưa có, hoặc khởi động lại dòng cũ khi Owner không còn vault Active/UnderHandover/Released; job đổi Warning/Triggered và (bước cuối) bù dòng cho Owner có vault Active mà chưa có dòng |
+| `Vault` | R | Lấy các kho Active của Owner khi quá hạn; tìm Owner có vault Active chưa có dòng proof-of-life |
 | `HandoverRequest` | W | Job mở hồ sơ (`RequestType = DeadManSwitch`) |
+| `Invitation` | W | Mở hồ sơ thu hồi lời mời Executor `Pending` của vault (audit `Invitation.Revoked`, actor null) |
 | `Notification`, `AuditLog` | W | Nhắc Owner, báo mở hồ sơ |
 
 ### Luồng 7 — Executor xử lý hồ sơ bàn giao (Sprint 5) · EXE-2, EXE-3, EXE-4

@@ -153,6 +153,12 @@ public sealed class DevDataSeeder : IDevDataSeeder
         var existing = await _users.GetByEmailForLoginAsync(normalized, ct);
         if (existing is not null)
         {
+            if (roleName == RoleNames.Executor && existing.ProfessionalProfile is null)
+            {
+                // Dev accounts seeded before executors needed a verified profile get one now (the seeder's own accounts only).
+                existing.ProfessionalProfile = NewVerifiedExecutorProfile();
+            }
+
             return existing;
         }
 
@@ -172,9 +178,23 @@ public sealed class DevDataSeeder : IDevDataSeeder
             },
         };
         user.Roles.Add(role);
+        if (roleName == RoleNames.Executor)
+        {
+            // Only Admin-verified executor professionals can be picked at random or chosen by id.
+            user.ProfessionalProfile = NewVerifiedExecutorProfile();
+        }
+
         _users.Add(user);
         return user;
     }
+
+    private ProfessionalProfile NewVerifiedExecutorProfile() => new()
+    {
+        ProfessionType = ProfessionalType.Executor,
+        MaxActiveCases = 10,
+        IsAcceptingCases = true,
+        VerifiedAt = _clock.UtcNow,
+    };
 
     private async Task EnsureSigningKeyAsync(int verifierUserId, CancellationToken ct)
     {

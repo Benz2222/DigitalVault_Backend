@@ -288,7 +288,7 @@ public sealed class HandoverServiceTests
     }
 
     [Fact]
-    public async Task SubmitForLegalReviewAsync_WithoutDeathCertificate_SucceedsAndTransitionsToPendingLegal()
+    public async Task SubmitForLegalReviewAsync_WithoutAnyEvidence_Throws422EvidenceRequired_AndKeepsDraft()
     {
         var (sut, handovers, assignments, verifications, vaults, _, audit, _, _, _, clock, _, encryption) =
             CreateSut(currentUserId: 20);
@@ -297,7 +297,45 @@ public sealed class HandoverServiceTests
         verifications.Candidates.Add(new VerifierCandidateSnapshot(
             101, "Verifier 1", "v1@test.dev", UserStatus.Active, null, true, false, 0, true));
 
-        var submitted = await sut.SubmitForLegalReviewAsync(req.RequestId, new SubmitHandoverRequest("Submitting without death cert"));
+        var ex = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            sut.SubmitForLegalReviewAsync(req.RequestId, new SubmitHandoverRequest("Nothing uploaded")));
+
+        Assert.Equal("EVIDENCE_REQUIRED", ex.Code);
+        Assert.Equal(HandoverRequestStatus.Draft, req.Status);
+        Assert.Empty(verifications.Verifications);
+        Assert.DoesNotContain(audit.Entries, e => e.Action == AuditActions.HandoverSubmitted);
+    }
+
+    [Theory]
+    [InlineData(HandoverDocumentType.SupportingEvidence)]
+    [InlineData(HandoverDocumentType.AdditionalInformation)]
+    [InlineData(HandoverDocumentType.DeathCertificate)]
+    public async Task SubmitForLegalReviewAsync_WithAnyEvidenceDocumentWithoutDeathCertificate_TransitionsToPendingLegal(
+        HandoverDocumentType type)
+    {
+        var (sut, handovers, assignments, verifications, vaults, _, audit, _, _, _, clock, _, encryption) =
+            CreateSut(currentUserId: 20);
+        var (vault, _, _, executor) = SeedActiveVaultWithExecutor(vaults, assignments, encryption, clock.UtcNow);
+        var req = SeedOpenRequest(handovers, vault, executor, HandoverRequestStatus.Draft, clock.UtcNow);
+        verifications.Candidates.Add(new VerifierCandidateSnapshot(
+            101, "Verifier 1", "v1@test.dev", UserStatus.Active, null, true, false, 0, true));
+        handovers.Documents.Add(new HandoverDocument
+        {
+            HandoverDocumentId = 1,
+            RequestId = req.RequestId,
+            DocumentType = type,
+            Status = HandoverDocumentStatus.Active,
+            FileName = "evidence.pdf",
+            FileType = "application/pdf",
+            StoragePath = "handover/1/evidence.bin",
+            Sha256 = new string('b', 64),
+            SizeBytes = 100,
+            ReviewRound = 1,
+            UploadedBy = executor.UserId,
+            CreatedAt = clock.UtcNow,
+        });
+
+        var submitted = await sut.SubmitForLegalReviewAsync(req.RequestId, new SubmitHandoverRequest("Submitting with evidence"));
 
         Assert.Equal("Pending_Legal", submitted.Status);
         Assert.NotNull(submitted.SubmittedAt);

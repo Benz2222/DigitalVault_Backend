@@ -99,9 +99,18 @@ public abstract class HandoverIntegrationTestBase : IAsyncLifetime
             return 0;
         });
 
-    protected async Task<(User User, string Token)> SeedAndLoginAsync(
+    /// <summary>Seeds a user; an Executor gets an Admin-verified Executor professional profile.</summary>
+    protected Task<(User User, string Token)> SeedAndLoginAsync(string fullName, string emailPrefix, params string[] roles)
+        => SeedUserAsync(fullName, emailPrefix, verifiedProfessional: true, roles);
+
+    /// <summary>A user with the Executor role but no professional profile (the shape of an executor who accepted an invitation).</summary>
+    protected Task<(User User, string Token)> SeedInvitedStyleExecutorAsync(string fullName, string emailPrefix)
+        => SeedUserAsync(fullName, emailPrefix, verifiedProfessional: false, RoleNames.Executor);
+
+    private async Task<(User User, string Token)> SeedUserAsync(
         string fullName,
         string emailPrefix,
+        bool verifiedProfessional,
         params string[] roles)
     {
         var email = NewEmail(emailPrefix).ToLowerInvariant();
@@ -135,6 +144,19 @@ public abstract class HandoverIntegrationTestBase : IAsyncLifetime
 
             db.Users.Add(entity);
             await db.SaveChangesAsync();
+
+            if (verifiedProfessional && roles.Contains(RoleNames.Executor, StringComparer.Ordinal))
+            {
+                db.ProfessionalProfiles.Add(new ProfessionalProfile
+                {
+                    UserId = entity.UserId,
+                    ProfessionType = ProfessionalType.Executor,
+                    MaxActiveCases = 10,
+                    IsAcceptingCases = true,
+                    VerifiedAt = Time.GetUtcNow().UtcDateTime,
+                });
+                await db.SaveChangesAsync();
+            }
 
             if (roles.Contains(RoleNames.LegalVerifier, StringComparer.Ordinal))
             {

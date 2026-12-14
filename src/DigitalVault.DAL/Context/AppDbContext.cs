@@ -45,6 +45,8 @@ public partial class AppDbContext : DbContext
 
     public virtual DbSet<HandoverStatusHistory> HandoverStatusHistories { get; set; }
 
+    public virtual DbSet<Invitation> Invitations { get; set; }
+
     public virtual DbSet<LegalVerification> LegalVerifications { get; set; }
 
     public virtual DbSet<Message> Messages { get; set; }
@@ -399,6 +401,45 @@ public partial class AppDbContext : DbContext
                 .HasForeignKey(d => d.VaultId)
                 .OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_ExecAssign_Vaults");
+        });
+
+        modelBuilder.Entity<Invitation>(entity =>
+        {
+            entity.ToTable("INVITATIONS", t =>
+            {
+                t.HasCheckConstraint("CK_INVITATIONS_Status", sql.InEnum<InvitationStatus>(nameof(Invitation.Status)));
+                t.HasCheckConstraint("CK_INVITATIONS_InvitationType", sql.InEnum<InvitationType>(nameof(Invitation.InvitationType)));
+            });
+
+            entity.HasIndex(e => e.TokenHash, "UQ_INVITATIONS_TokenHash").IsUnique();
+
+            entity.HasIndex(e => e.Email, "IX_INVITATIONS_Email");
+
+            // One Pending invitation per vault and type; a new one replaces (revokes) the old one first.
+            entity.HasIndex(e => new { e.VaultId, e.InvitationType }, "UQ_INVITATIONS_VaultId_Type_Pending")
+                .IsUnique()
+                .HasFilter(sql.Eq(nameof(Invitation.Status), nameof(InvitationStatus.Pending)));
+
+            entity.Property(e => e.Email).HasMaxLength(150);
+            entity.Property(e => e.TokenHash).HasMaxLength(64).IsUnicode(false);
+            AsString(entity.Property(e => e.InvitationType), 20);
+            AsString(entity.Property(e => e.Status), 20);
+            ConcurrencyStamp(entity.Property(e => e.ConcurrencyStamp));
+
+            entity.HasOne(d => d.Vault).WithMany()
+                .HasForeignKey(d => d.VaultId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_Invitations_Vaults");
+
+            entity.HasOne(d => d.InvitedByUser).WithMany()
+                .HasForeignKey(d => d.InvitedByUserId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_Invitations_InvitedBy");
+
+            entity.HasOne(d => d.RespondedByUser).WithMany()
+                .HasForeignKey(d => d.RespondedByUserId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_Invitations_RespondedBy");
         });
 
         modelBuilder.Entity<HandoverCase>(entity =>

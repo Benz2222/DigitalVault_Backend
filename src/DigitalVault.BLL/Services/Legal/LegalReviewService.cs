@@ -222,6 +222,13 @@ public sealed class LegalReviewService : ILegalReviewService
 
             var approvedStatus = HandoverStateMachine.EnsureCanTransition(handover.Status, HandoverAction.VerifierApprove);
 
+            if (!await _handoverRequests.HasActiveEvidenceAsync(caseId, token))
+            {
+                throw new BusinessRuleException(
+                    "The case has no evidence document, so it cannot be approved.",
+                    HandoverStateMachine.EvidenceRequiredCode);
+            }
+
             var activeDeathCert = await _handoverRequests.GetActiveDeathCertificateAsync(caseId, token);
 
             var activeAllocations = await _vaults.GetActiveAllocationsForVaultAsync(handover.VaultId, token);

@@ -52,6 +52,7 @@ public static class DependencyInjection
         services.AddScoped<ISubscriptionRepository, SubscriptionRepository>();
         services.AddScoped<IOwnerHandoverRepository, OwnerHandoverRepository>();
         services.AddScoped<IExecutorAssignmentRepository, ExecutorAssignmentRepository>();
+        services.AddScoped<IInvitationRepository, InvitationRepository>();
         services.AddScoped<IHandoverRequestRepository, HandoverRequestRepository>();
         services.AddScoped<IConversationRepository, ConversationRepository>();
         services.AddScoped<ILegalVerificationRepository, LegalVerificationRepository>();

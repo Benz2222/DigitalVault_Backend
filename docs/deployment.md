@@ -39,6 +39,7 @@ Biến môi trường:
 | `ReverseProxy__ClientIpHeader` | `CF-Connecting-IP` |
 | `Cors__AllowedOrigins__0` | `https://digital-vault-psi.vercel.app` |
 | `Google__ClientId` | Client ID web của Google |
+| `Frontend__InvitationUrl` | Trang FE xử lý lời mời Executor, ví dụ `https://digital-vault-psi.vercel.app/invitations`; link trong email là `<url>?token=...`. Mặc định `http://localhost:5173/invitations`; phải là URL http/https tuyệt đối |
 | `VnPay__TmnCode` | Mã website (TmnCode) VNPay. Thiếu thì chỉ tạo thanh toán trả 503 |
 | `VnPay__HashSecret` | **Secret.** Khóa HMAC của VNPay |
 | `VnPay__ReturnUrl` | Trang kết quả của FE, ví dụ `https://digital-vault-psi.vercel.app/payment/vnpay-return` (mặc định là localhost) |

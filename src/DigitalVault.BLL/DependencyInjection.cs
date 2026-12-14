@@ -11,6 +11,7 @@ using DigitalVault.BLL.Services.Beneficiary;
 using DigitalVault.BLL.Services.Common;
 using DigitalVault.BLL.Services.Executor;
 using DigitalVault.BLL.Services.Handover;
+using DigitalVault.BLL.Services.Invitations;
 using DigitalVault.BLL.Services.Legal;
 using DigitalVault.BLL.Services.Owner;
 using DigitalVault.BLL.Services.Payments;
@@ -95,6 +96,7 @@ public static class DependencyInjection
         // Executor, Legal & Handover
         services.AddScoped<IExecutorSelectionService, ExecutorSelectionService>();
         services.AddScoped<IExecutorService, ExecutorAssignmentService>();
+        services.AddScoped<IInvitationService, InvitationService>();
         services.AddScoped<IProofOfLifeMonitorService, ProofOfLifeMonitorService>();
         services.AddScoped<IOwnerHaltService, OwnerHaltService>();
         services.AddScoped<IBeneficiaryReceiptService, BeneficiaryReceiptService>();

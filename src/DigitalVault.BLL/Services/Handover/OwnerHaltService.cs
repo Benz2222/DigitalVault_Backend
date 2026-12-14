@@ -172,7 +172,11 @@ public sealed class OwnerHaltService : IOwnerHaltService
                 }
             }
 
-            var pendingVerification = await _legalVerifications.GetPendingByRequestAsync(handover.RequestId, token);
+            // Pending_Legal: the verifier with the open review. Approved: the verifier of the latest round who approved it.
+            var pendingVerification = await _legalVerifications.GetPendingByRequestAsync(handover.RequestId, token)
+                ?? (fromStatus == HandoverRequestStatus.Approved
+                    ? await _legalVerifications.GetLatestByRequestAsync(handover.RequestId, token)
+                    : null);
             if (pendingVerification is not null)
             {
                 var verifierMsg = $"Handover case {handover.CaseNumber} for vault '{handover.Vault.VaultName}' was halted by the vault owner and no longer requires legal review.";

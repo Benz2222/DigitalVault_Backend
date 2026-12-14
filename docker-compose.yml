@@ -48,6 +48,8 @@ services:
       VnPay__TmnCode:
       VnPay__HashSecret:
       VnPay__ReturnUrl:
+      # Page of the web app that handles an executor invitation (the email link is <url>?token=...); optional.
+      Frontend__InvitationUrl:
     ports:
       - "${API_PORT:-8080}:8080"
 

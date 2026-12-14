@@ -103,6 +103,9 @@ internal sealed class ExecutorAssignmentRepository : IExecutorAssignmentReposito
             .Where(u => u.Status == UserStatus.Active
                 && u.UserId != ownerId.Value
                 && u.Roles.Any(r => r.RoleName == ExecutorRoleName)
+                && u.ProfessionalProfile != null
+                && u.ProfessionalProfile.ProfessionType == ProfessionalType.Executor
+                && u.ProfessionalProfile.VerifiedAt != null
                 && (u.Authentication == null || u.Authentication.LockedUntil == null || u.Authentication.LockedUntil <= now)
                 && !_context.BeneficiaryAssignments.Any(ba =>
                     ba.Asset.VaultId == vaultId
@@ -135,7 +138,8 @@ internal sealed class ExecutorAssignmentRepository : IExecutorAssignmentReposito
                 false,
                 false,
                 u.ProfessionalProfile == null || u.ProfessionalProfile.IsAcceptingCases,
-                u.ProfessionalProfile != null ? u.ProfessionalProfile.MaxActiveCases : null))
+                u.ProfessionalProfile != null ? u.ProfessionalProfile.MaxActiveCases : null,
+                true))
             .ToListAsync(ct);
     }
 
@@ -146,6 +150,9 @@ internal sealed class ExecutorAssignmentRepository : IExecutorAssignmentReposito
             .Where(u => u.Status == UserStatus.Active
                 && u.UserId != ownerId
                 && u.Roles.Any(r => r.RoleName == ExecutorRoleName)
+                && u.ProfessionalProfile != null
+                && u.ProfessionalProfile.ProfessionType == ProfessionalType.Executor
+                && u.ProfessionalProfile.VerifiedAt != null
                 && (u.Authentication == null || u.Authentication.LockedUntil == null || u.Authentication.LockedUntil <= now)
                 && u.ExecutorAssignments.Count(ea =>
                     ea.Status == ExecutorAssignmentStatus.Pending || ea.Status == ExecutorAssignmentStatus.Active)
@@ -231,7 +238,10 @@ internal sealed class ExecutorAssignmentRepository : IExecutorAssignmentReposito
                     && ea.ExecutorId == u.UserId
                     && (ea.Status == ExecutorAssignmentStatus.Pending || ea.Status == ExecutorAssignmentStatus.Active)),
                 u.ProfessionalProfile == null || u.ProfessionalProfile.IsAcceptingCases,
-                u.ProfessionalProfile != null ? u.ProfessionalProfile.MaxActiveCases : null))
+                u.ProfessionalProfile != null ? u.ProfessionalProfile.MaxActiveCases : null,
+                u.ProfessionalProfile != null
+                    && u.ProfessionalProfile.ProfessionType == ProfessionalType.Executor
+                    && u.ProfessionalProfile.VerifiedAt != null))
             .FirstOrDefaultAsync(ct);
     }
 

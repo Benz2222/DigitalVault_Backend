@@ -149,7 +149,7 @@ public sealed class OwnerHaltServiceTests
     }
 
     [Fact]
-    public async Task HaltCaseAsync_WhenAlreadyApproved_ThrowsConflict409()
+    public async Task HaltCaseAsync_WhenReleased_ThrowsConflict409()
     {
         var (sut, handovers, _, _, _, _, _, _, _, clock) = CreateSut();
         handovers.Requests.Add(new HandoverRequest
@@ -158,7 +158,7 @@ public sealed class OwnerHaltServiceTests
             VaultId = 1,
             CaseNumber = "HC-2026-000001",
             RequestType = HandoverRequestType.DeadManSwitch,
-            Status = HandoverRequestStatus.Approved,
+            Status = HandoverRequestStatus.In_Progress,
             InitiatedAt = clock.UtcNow,
             Vault = new Vault { VaultId = 1, OwnerId = 10, VaultName = "Vault", Status = VaultStatus.UnderHandover },
         });
@@ -167,6 +167,32 @@ public sealed class OwnerHaltServiceTests
             sut.HaltCaseAsync(50, new HaltCaseRequest("Too late", "123456")));
 
         Assert.Equal("HANDOVER_INVALID_STATE", ex.Code);
+    }
+
+    [Fact]
+    public async Task HaltCaseAsync_WhenApprovedButNotReleased_CancelsCaseAndReopensVault()
+    {
+        var (sut, handovers, _, _, _, _, _, audit, _, clock) = CreateSut();
+        var vault = new Vault { VaultId = 1, OwnerId = 10, VaultName = "Vault", Status = VaultStatus.UnderHandover };
+        var request = new HandoverRequest
+        {
+            RequestId = 50,
+            VaultId = 1,
+            CaseNumber = "HC-2026-000001",
+            RequestType = HandoverRequestType.DeadManSwitch,
+            Status = HandoverRequestStatus.Approved,
+            InitiatedAt = clock.UtcNow,
+            Vault = vault,
+        };
+        handovers.Requests.Add(request);
+
+        await sut.RequestHaltStepUpAsync();
+        var halted = await sut.HaltCaseAsync(50, new HaltCaseRequest("I am alive", "123456"));
+
+        Assert.Equal("Cancelled", halted.Status);
+        Assert.Equal(HandoverRequestStatus.Cancelled, request.Status);
+        Assert.Equal(VaultStatus.Active, vault.Status);
+        Assert.Contains(audit.Entries, e => e.Action == AuditActions.HandoverHalted);
     }
 
     [Fact]

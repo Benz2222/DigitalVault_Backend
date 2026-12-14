@@ -316,7 +316,7 @@ public sealed class AdminBillingMigrationRiskTests : IAsyncLifetime
         await using (var ctx = CreateContext())
         {
             await ctx.Database.MigrateAsync();
-            Assert.Equal(8, (await ctx.Database.GetAppliedMigrationsAsync()).Count());
+            Assert.Equal(9, (await ctx.Database.GetAppliedMigrationsAsync()).Count());
             Assert.Equal(2, await ctx.SubscriptionPlans.CountAsync());
         }
     }

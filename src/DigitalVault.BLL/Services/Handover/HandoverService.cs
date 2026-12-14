@@ -713,6 +713,13 @@ public sealed class HandoverService : IHandoverService
 
                 var nextStatus = HandoverStateMachine.EnsureCanTransition(handover.Status, HandoverAction.SubmitForLegalReview);
 
+                if (!await _handoverRequests.HasActiveEvidenceAsync(handover.RequestId, token))
+                {
+                    throw new BusinessRuleException(
+                        "Upload at least one document (death certificate, supporting evidence or additional information) before submitting for legal review.",
+                        HandoverStateMachine.EvidenceRequiredCode);
+                }
+
                 var assignmentResult = await _verifierAssignment.AssignForSubmissionAsync(
                     handover, request.Note, actorId, token);
 
@@ -1211,7 +1218,7 @@ public sealed class HandoverService : IHandoverService
         var adjusted = snapshot is not null && snapshot.HasOpenAssignmentOnVault && snapshot.OpenAssignmentCount > 0
             ? snapshot with { OpenAssignmentCount = snapshot.OpenAssignmentCount - 1 }
             : snapshot;
-        ExecutorEligibilityRules.EnsureEligible(adjusted, policy.ExecutorMaxActiveCases, now);
+        ExecutorEligibilityRules.EnsureEligible(adjusted, policy.ExecutorMaxActiveCases, now, EligibilityMode.ExistingHolder);
     }
 
     private Task<EffectiveHandoverPolicy> GetHandoverPolicyAsync(CancellationToken ct)

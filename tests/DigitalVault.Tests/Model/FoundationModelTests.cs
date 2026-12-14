@@ -85,15 +85,15 @@ public sealed class FoundationModelTests
     [
         "DIGITAL_VAULTS", "DIGITAL_ASSETS", "BENEFICIARY_ASSIGNMENTS", "EXECUTOR_ASSIGNMENTS", "HANDOVER_REQUESTS",
         "HANDOVER_CASES", "LEGAL_VERIFICATIONS", "AUTHENTICATIONS", "TWO_FACTOR_AUTHS", "PROOF_OF_LIFE", "REFRESH_TOKENS", "OTP_CHALLENGES",
-        "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "SIGNING_KEYS", "PAYMENT_TRANSACTIONS", "USER_SUBSCRIPTIONS",
+        "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "SIGNING_KEYS", "PAYMENT_TRANSACTIONS", "USER_SUBSCRIPTIONS", "INVITATIONS",
     ];
 
     [Fact]
-    public void M2_ConcurrencyStampExistsOnExactlyTheSeventeenTables()
+    public void M2_ConcurrencyStampExistsOnExactlyTheEighteenTables()
     {
         var withStamp = Entities.Where(e => typeof(IHasConcurrencyStamp).IsAssignableFrom(e.ClrType)).Select(Table);
         Assert.Equal(StampTables.OrderBy(x => x), withStamp.OrderBy(x => x));
-        Assert.Equal(17, StampTables.Length);
+        Assert.Equal(18, StampTables.Length);
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public sealed class FoundationModelTests
             "SUBSCRIPTION_PLANS",
         ];
         string[] createdOnly = ["ENCRYPTION_KEYS", "NOTIFICATIONS", "USER_SUBSCRIPTIONS", "REFRESH_TOKENS", "OTP_CHALLENGES",
-            "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "EXTERNAL_LOGINS", "SIGNING_KEYS", "STORED_FILES", "SECURITY_ALERTS"];
+            "LOGIN_CHALLENGES", "TWO_FACTOR_RECOVERY_CODES", "EXTERNAL_LOGINS", "SIGNING_KEYS", "STORED_FILES", "SECURITY_ALERTS", "INVITATIONS"];
 
         Assert.Equal(
             createdAndUpdated.Concat(createdOnly).OrderBy(x => x),
@@ -231,20 +231,22 @@ public sealed class FoundationModelTests
         new("USER_SUBSCRIPTIONS", "Status", typeof(UserSubscriptionStatus), 20),
         new("USER_SUBSCRIPTIONS", "Source", typeof(SubscriptionSource), 20),
         new("PAYMENT_TRANSACTIONS", "ConfirmedBy", typeof(PaymentConfirmedBy), 20),
+        new("INVITATIONS", "InvitationType", typeof(InvitationType), 20),
+        new("INVITATIONS", "Status", typeof(InvitationStatus), 20),
     ];
 
     private static IProperty EnumProperty(EnumColumn c) =>
         ModelFixture.ByTable(c.Table).GetProperties().Single(p => Col(p) == c.Column);
 
     [Fact]
-    public void M4_ThirtySixEnumColumnsAreMapped_AndNoOtherPropertyIsAnEnum()
+    public void M4_ThirtyEightEnumColumnsAreMapped_AndNoOtherPropertyIsAnEnum()
     {
         var actual = Entities
             .SelectMany(e => e.GetProperties().Where(p => (Nullable.GetUnderlyingType(p.ClrType) ?? p.ClrType).IsEnum)
                 .Select(p => $"{Table(e)}.{Col(p)}"))
             .OrderBy(x => x);
         Assert.Equal(EnumColumns.Select(c => $"{c.Table}.{c.Column}").OrderBy(x => x), actual);
-        Assert.Equal(36, EnumColumns.Length);
+        Assert.Equal(38, EnumColumns.Length);
     }
 
     [Fact]

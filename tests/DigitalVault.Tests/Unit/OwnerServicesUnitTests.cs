@@ -61,6 +61,7 @@ public sealed class OwnerServicesUnitTests
         public Task<List<ProofOfLife>> GetDueForReminderAsync(DateTime reminderCutoffUtc, DateTime cooldownCutoffUtc, int batchSize, CancellationToken ct = default) => Task.FromResult<List<ProofOfLife>>([]);
         public Task<List<ProofOfLife>> GetDueForWarningAsync(DateTime now, int batchSize, CancellationToken ct = default) => Task.FromResult<List<ProofOfLife>>([]);
         public Task<List<ProofOfLife>> GetOverdueForTriggerAsync(DateTime now, int batchSize, CancellationToken ct = default) => Task.FromResult<List<ProofOfLife>>([]);
+        public Task<List<int>> GetOwnerIdsWithActiveVaultAndNoRowAsync(int batchSize, CancellationToken ct = default) => Task.FromResult<List<int>>([]);
         public void Add(ProofOfLife row) => Stored = row;
     }
 
