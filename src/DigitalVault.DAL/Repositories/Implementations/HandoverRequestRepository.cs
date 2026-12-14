@@ -158,6 +158,14 @@ internal sealed class HandoverRequestRepository : IHandoverRequestRepository
                 && d.DocumentType == HandoverDocumentType.DeathCertificate
                 && d.Status == HandoverDocumentStatus.Active, ct);
 
+    public Task<bool> HasActiveEvidenceAsync(int requestId, CancellationToken ct = default)
+        => _context.HandoverDocuments.AsNoTracking()
+            .AnyAsync(d => d.RequestId == requestId
+                && d.Status == HandoverDocumentStatus.Active
+                && (d.DocumentType == HandoverDocumentType.DeathCertificate
+                    || d.DocumentType == HandoverDocumentType.SupportingEvidence
+                    || d.DocumentType == HandoverDocumentType.AdditionalInformation), ct);
+
     public async Task<IReadOnlyList<HandoverDocument>> ListDocumentsAsync(int requestId, CancellationToken ct = default)
         => await _context.HandoverDocuments.AsNoTracking()
             .Where(d => d.RequestId == requestId)

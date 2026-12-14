@@ -1,6 +1,7 @@
 using System.Data;
 using DigitalVault.BLL.Common;
 using DigitalVault.BLL.Configuration;
+using DigitalVault.BLL.Exceptions;
 using DigitalVault.BLL.Interfaces;
 using DigitalVault.BLL.Rules;
 using DigitalVault.BLL.Services.Auth;
@@ -20,6 +21,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
     private readonly IVaultRepository _vaults;
     private readonly IHandoverRequestRepository _handoverRequests;
     private readonly IExecutorAssignmentRepository _assignments;
+    private readonly IInvitationRepository _invitations;
     private readonly IUserRepository _users;
     private readonly IExecutorSelectionService _selection;
     private readonly INotificationService _notifications;
@@ -38,6 +40,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
         IVaultRepository vaults,
         IHandoverRequestRepository handoverRequests,
         IExecutorAssignmentRepository assignments,
+        IInvitationRepository invitations,
         IUserRepository users,
         IExecutorSelectionService selection,
         INotificationService notifications,
@@ -55,6 +58,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
         _vaults = vaults;
         _handoverRequests = handoverRequests;
         _assignments = assignments;
+        _invitations = invitations;
         _users = users;
         _selection = selection;
         _notifications = notifications;
@@ -73,6 +77,14 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
     {
         var now = _clock.UtcNow;
         var processed = 0;
+
+        var polPolicy = _policies is not null
+            ? await _policies.GetProofOfLifePolicyAsync(ct)
+            : new EffectiveProofOfLifePolicy(
+                _polOptions.DefaultFrequencyDays,
+                _polOptions.DefaultGracePeriodDays,
+                _polOptions.ReminderBeforeDays,
+                _polOptions.ReminderCooldownHours);
 
         // 1. Trigger overdue records whose grace period has elapsed first.
         var overdue = await _proofOfLife.GetOverdueForTriggerAsync(now, BatchSize, ct);
@@ -111,13 +123,6 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
         }
 
         // 3. Send upcoming reminders for Active records within ReminderBeforeDays (respecting cooldown).
-        var polPolicy = _policies is not null
-            ? await _policies.GetProofOfLifePolicyAsync(ct)
-            : new EffectiveProofOfLifePolicy(
-                _polOptions.DefaultFrequencyDays,
-                _polOptions.DefaultGracePeriodDays,
-                _polOptions.ReminderBeforeDays,
-                _polOptions.ReminderCooldownHours);
         var reminderCutoff = now.AddDays(polPolicy.ReminderBeforeDays);
         var cooldownCutoff = now.AddHours(-polPolicy.ReminderCooldownHours);
         var reminders = await _proofOfLife.GetDueForReminderAsync(reminderCutoff, cooldownCutoff, BatchSize, ct);
@@ -135,7 +140,40 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
             }
         }
 
+        // 4. Owners with an Active vault but no schedule yet get one that starts now. Done last so a failure here cannot skip the
+        // steps above, and a freshly created row is never picked up by them in the same run.
+        var missing = await _proofOfLife.GetOwnerIdsWithActiveVaultAndNoRowAsync(BatchSize, ct);
+        foreach (var ownerId in missing)
+        {
+            if (await CreateMissingRowAsync(ownerId, polPolicy, now, ct))
+            {
+                processed++;
+            }
+        }
+
         return processed;
+    }
+
+    private async Task<bool> CreateMissingRowAsync(int ownerId, EffectiveProofOfLifePolicy policy, DateTime now, CancellationToken ct)
+    {
+        try
+        {
+            return await _tx.ExecuteAsync(async token =>
+            {
+                if (await _proofOfLife.GetAsync(ownerId, token) is not null)
+                {
+                    return false;
+                }
+
+                _proofOfLife.Add(Owner.ProofOfLifeService.NewRow(
+                    ownerId, policy.DefaultFrequencyDays, policy.DefaultGracePeriodDays, now));
+                return true;
+            }, IsolationLevel.ReadCommitted, ct);
+        }
+        catch (ConflictException ex) when (ex.Code == "DUPLICATE_DATA")
+        {
+            return false; // the owner (or another run) created the row in the meantime: nothing left to do
+        }
     }
 
     private async Task<(bool Processed, List<(int CaseId, string Status, Guid Version)> OpenedCases, List<EmailMessage> Emails)> TriggerUserAsync(
@@ -162,6 +200,15 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
             if (await _handoverRequests.HasOpenForVaultAsync(vault.VaultId, ct))
             {
                 continue;
+            }
+
+            // A case is opening: an invitation that is still waiting for an answer no longer makes sense.
+            var pendingInvitation = await _invitations.GetPendingForUpdateAsync(vault.VaultId, InvitationType.Executor, ct);
+            if (pendingInvitation is not null)
+            {
+                pendingInvitation.Status = InvitationStatus.Revoked;
+                pendingInvitation.RespondedAt = now;
+                _audit.Record(AuditActions.InvitationRevoked, null, AuditResults.Success, "Invitation", pendingInvitation.InvitationId);
             }
 
             var (executorId, executorEmail, wasRandomlyAssigned, selectionEmails) = await ResolveExecutorForVaultAsync(vault.VaultId, now, ct);
@@ -271,7 +318,7 @@ public sealed class ProofOfLifeMonitorService : IProofOfLifeMonitorService
                 var executorCap = _policies is not null
                     ? (await _policies.GetHandoverPolicyAsync(ct)).ExecutorMaxActiveCases
                     : _handoverOptions.ExecutorMaxActiveCases;
-                if (ExecutorEligibilityRules.Evaluate(adjusted, executorCap, now).IsEligible)
+                if (ExecutorEligibilityRules.Evaluate(adjusted, executorCap, now, EligibilityMode.ExistingHolder).IsEligible)
                 {
                     return (openAssignment.ExecutorId, openAssignment.Executor?.Email, false, []);
                 }

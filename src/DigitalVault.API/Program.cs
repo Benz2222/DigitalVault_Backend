@@ -31,6 +31,18 @@ _ = RequireConnectionString(app.Configuration);
 // with a warning (Database:AllowRemoteStartupMigration opts migration in for a remote DB; seeding has no override).
 await app.Services.RunStartupDatabaseTasksAsync(app.Configuration, app.Environment.IsDevelopment());
 
+// Invitation emails link to the web app: outside Development an empty/localhost URL means the links will not work for recipients.
+if (!app.Environment.IsDevelopment())
+{
+    var invitationUrl = app.Services.GetRequiredService<IOptions<DigitalVault.BLL.Configuration.FrontendOptions>>().Value.InvitationUrl?.Trim();
+    if (string.IsNullOrEmpty(invitationUrl)
+        || (Uri.TryCreate(invitationUrl, UriKind.Absolute, out var invitationUri) && invitationUri.IsLoopback))
+    {
+        app.Logger.LogWarning(
+            "Frontend:InvitationUrl is empty or points to localhost; executor invitation links will not work for recipients. Set Frontend__InvitationUrl.");
+    }
+}
+
 // Behind a platform proxy (e.g. Render + Cloudflare): take the client IP and scheme from the proxy. Must run first so
 // the exception handler, HSTS, HTTPS redirection and the rate limiter all see the real client address and scheme.
 var clientIpHeader = app.Services.GetRequiredService<IOptions<ReverseProxySettings>>().Value.ClientIpHeader;

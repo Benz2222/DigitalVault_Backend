@@ -3,6 +3,7 @@ using DigitalVault.BLL.Common;
 using DigitalVault.BLL.Configuration;
 using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.DTOs.Executor;
+using DigitalVault.BLL.DTOs.Invitations;
 using DigitalVault.BLL.Exceptions;
 using DigitalVault.BLL.Interfaces;
 using DigitalVault.BLL.Mapping;
@@ -24,6 +25,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
     private readonly IVaultRepository _vaults;
     private readonly IHandoverRequestRepository _handoverRequests;
     private readonly IExecutorSelectionService _selection;
+    private readonly IInvitationRepository _invitations;
     private readonly INotificationService _notifications;
     private readonly IAuditService _audit;
     private readonly ITransactionManager _tx;
@@ -38,6 +40,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
         IVaultRepository vaults,
         IHandoverRequestRepository handoverRequests,
         IExecutorSelectionService selection,
+        IInvitationRepository invitations,
         INotificationService notifications,
         IAuditService audit,
         ITransactionManager tx,
@@ -51,6 +54,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
         _vaults = vaults;
         _handoverRequests = handoverRequests;
         _selection = selection;
+        _invitations = invitations;
         _notifications = notifications;
         _audit = audit;
         _tx = tx;
@@ -103,6 +107,15 @@ public sealed class ExecutorAssignmentService : IExecutorService
             var policy = await GetPolicyAsync(token);
             var candidate = await _assignments.GetCandidateSnapshotAsync(request.ExecutorUserId, vaultId, now, token);
             ExecutorEligibilityRules.EnsureEligible(candidate, policy.ExecutorMaxActiveCases, now);
+
+            var pendingInvitation = await _invitations.GetPendingForUpdateAsync(vaultId, InvitationType.Executor, token);
+            if (pendingInvitation is not null)
+            {
+                // Choosing a professional replaces an invitation that is still waiting for an answer.
+                pendingInvitation.Status = InvitationStatus.Revoked;
+                pendingInvitation.RespondedAt = now;
+                _audit.Record(AuditActions.InvitationRevoked, actorId, AuditResults.Success, "Invitation", pendingInvitation.InvitationId);
+            }
 
             var existingOpen = await _assignments.GetOpenByVaultAsync(vaultId, token);
             if (existingOpen is not null)
@@ -167,7 +180,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
             ?? throw new NotFoundException("The requested vault was not found.");
 
         var history = await _assignments.ListByVaultAsync(vaultId, ct);
-        return BuildVaultExecutorDto(vault, history);
+        return BuildVaultExecutorDto(vault, history, await LoadInvitationsAsync(vaultId, ct));
     }
 
     public async Task<VaultExecutorDto> RevokeAsync(int vaultId, CancellationToken ct = default)
@@ -223,15 +236,11 @@ public sealed class ExecutorAssignmentService : IExecutorService
                     $"Your executor assignment for vault '{vault.VaultName}' was revoked by the vault owner."));
             }
 
-            if (vault.Status == VaultStatus.Active)
-            {
-                var (_, selectionEmails) = await _selection.AssignRandomInTransactionAsync(
-                    vaultId, "OwnerRevokedOnActiveVault", actorId, token);
-                emails.AddRange(selectionEmails);
-            }
+            // No automatic replacement: the owner decides whom to invite or choose next.
+            AddNoExecutorNotice(vault, $"You revoked the executor of vault '{vault.VaultName}'.", emails, await OwnerCanChooseAsync(vault, token));
 
             var history = await _assignments.ListByVaultAsync(vaultId, token);
-            return (Result: BuildVaultExecutorDto(vault, history), Emails: emails);
+            return (Result: BuildVaultExecutorDto(vault, history, await LoadInvitationsAsync(vaultId, token)), Emails: emails);
         }, IsolationLevel.Serializable, ct));
 
         EnqueueEmails(outcome.Emails);
@@ -308,7 +317,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
                 ? snapshot with { OpenAssignmentCount = snapshot.OpenAssignmentCount - 1 }
                 : snapshot;
             var policy = await GetPolicyAsync(token);
-            ExecutorEligibilityRules.EnsureEligible(adjusted, policy.ExecutorMaxActiveCases, now);
+            ExecutorEligibilityRules.EnsureEligible(adjusted, policy.ExecutorMaxActiveCases, now, EligibilityMode.AcceptingNomination);
 
             assignment.Status = ExecutorAssignmentStatus.Active;
             assignment.RespondedAt = now;
@@ -388,32 +397,13 @@ public sealed class ExecutorAssignmentService : IExecutorService
                 assignment.ExecutorAssignmentId);
 
             var emails = new List<EmailMessage>();
-            var ownerNotice = assignment.Vault.Status == VaultStatus.Active
-                ? $"The executor declined the assignment for vault '{assignment.Vault.VaultName}'. A replacement executor is being assigned automatically."
-                : $"The executor declined the assignment for vault '{assignment.Vault.VaultName}'. Please nominate another executor.";
-
-            _notifications.AddInApp(
-                assignment.Vault.OwnerId,
+            AddNoExecutorNotice(
+                assignment.Vault,
+                $"The executor declined the assignment for vault '{assignment.Vault.VaultName}'.",
+                emails,
+                await OwnerCanChooseAsync(assignment.Vault, token),
                 "ExecutorDeclined",
-                "Executor declined assignment",
-                ownerNotice,
-                "Vault",
-                assignment.VaultId);
-
-            if (!string.IsNullOrWhiteSpace(assignment.Vault.Owner?.Email))
-            {
-                emails.Add(_notifications.CreateEmail(
-                    assignment.Vault.Owner.Email,
-                    "Executor declined your vault assignment",
-                    ownerNotice));
-            }
-
-            if (assignment.Vault.Status == VaultStatus.Active)
-            {
-                var (_, selectionEmails) = await _selection.TryAssignRandomInTransactionAsync(
-                    assignment.VaultId, "AssignmentDeclined", null, token);
-                emails.AddRange(selectionEmails);
-            }
+                "Executor declined assignment");
 
             return (Dto: assignment.ToDto(), Emails: emails);
         }, IsolationLevel.Serializable, ct));
@@ -457,28 +447,13 @@ public sealed class ExecutorAssignmentService : IExecutorService
                     assignment.ExecutorAssignmentId);
 
                 var emails = new List<EmailMessage>();
-                _notifications.AddInApp(
-                    assignment.Vault.OwnerId,
-                    "ExecutorAcceptExpired",
-                    "Executor assignment expired",
+                AddNoExecutorNotice(
+                    assignment.Vault,
                     $"The pending executor assignment for vault '{assignment.Vault.VaultName}' expired without a response.",
-                    "Vault",
-                    assignment.VaultId);
-
-                if (!string.IsNullOrWhiteSpace(assignment.Vault.Owner?.Email))
-                {
-                    emails.Add(_notifications.CreateEmail(
-                        assignment.Vault.Owner.Email,
-                        "Executor assignment expired",
-                        $"The pending executor assignment for your vault '{assignment.Vault.VaultName}' expired because the executor did not respond within the SLA window."));
-                }
-
-                if (assignment.Vault.Status == VaultStatus.Active)
-                {
-                    var (_, selectionEmails) = await _selection.TryAssignRandomInTransactionAsync(
-                        assignment.VaultId, "ExecutorAcceptSlaExpired", null, token);
-                    emails.AddRange(selectionEmails);
-                }
+                    emails,
+                    await OwnerCanChooseAsync(assignment.Vault, token),
+                    "ExecutorAcceptExpired",
+                    "Executor assignment expired");
 
                 return (Processed: true, Emails: emails);
             }, IsolationLevel.Serializable, ct));
@@ -493,6 +468,26 @@ public sealed class ExecutorAssignmentService : IExecutorService
         return processed;
     }
 
+    /// <summary>True when the owner can still invite or choose an executor: the vault is Active and has no open handover case.</summary>
+    private async Task<bool> OwnerCanChooseAsync(Vault vault, CancellationToken ct)
+        => vault.Status == VaultStatus.Active && !await _handoverRequests.HasOpenForVaultAsync(vault.VaultId, ct);
+
+    /// <summary>Tells the owner (in-app + email) that the vault has no executor.</summary>
+    private void AddNoExecutorNotice(
+        Vault vault, string what, List<EmailMessage> emails, bool ownerCanChoose,
+        string type = "VaultHasNoExecutor", string title = "Vault has no executor")
+    {
+        var message = ownerCanChoose
+            ? $"{what} The vault has no executor now: invite a person by email or choose another executor. " +
+              "If you do nothing, an executor is only picked automatically once a handover case is opened."
+            : $"{what} The system will assign a replacement executor for this vault.";
+        _notifications.AddInApp(vault.OwnerId, type, title, message, "Vault", vault.VaultId);
+        if (!string.IsNullOrWhiteSpace(vault.Owner?.Email))
+        {
+            emails.Add(_notifications.CreateEmail(vault.Owner.Email, "Your vault has no executor", message));
+        }
+    }
+
     private Task<EffectiveHandoverPolicy> GetPolicyAsync(CancellationToken ct)
         => _policies is not null
             ? _policies.GetHandoverPolicyAsync(ct)
@@ -505,7 +500,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
     private int RequireUserId()
         => _currentUser.UserId ?? throw new ForbiddenException("Authenticated user context is missing.");
 
-    private static void EnsureVaultEditableForExecutorChange(VaultStatus status)
+    internal static void EnsureVaultEditableForExecutorChange(VaultStatus status)
     {
         if (status == VaultStatus.Closed)
         {
@@ -522,7 +517,22 @@ public sealed class ExecutorAssignmentService : IExecutorService
         }
     }
 
-    private static VaultExecutorDto BuildVaultExecutorDto(Vault vault, IReadOnlyList<ExecutorAssignment> history)
+    private async Task<(ExecutorInvitationDto? Pending, ExecutorInvitationDto? Latest)> LoadInvitationsAsync(
+        int vaultId, CancellationToken ct)
+    {
+        var latest = await _invitations.GetLatestForVaultAsync(vaultId, InvitationType.Executor, ct);
+        if (latest is null)
+        {
+            return (null, null);
+        }
+
+        var dto = latest.ToDto(_clock.UtcNow);
+        return (dto.Status == nameof(InvitationStatus.Pending) ? dto : null, dto);
+    }
+
+    private static VaultExecutorDto BuildVaultExecutorDto(
+        Vault vault, IReadOnlyList<ExecutorAssignment> history,
+        (ExecutorInvitationDto? Pending, ExecutorInvitationDto? Latest) invitations)
     {
         var mapped = history
             .Select(a => a.ToDto(vault.VaultName, vault.OwnerId, vault.Owner?.FullName))
@@ -536,7 +546,7 @@ public sealed class ExecutorAssignmentService : IExecutorService
             .Where(a => current is null || a.AssignmentId != current.AssignmentId)
             .ToList();
 
-        return new VaultExecutorDto(vault.VaultId, vault.VaultName, current, pastHistory);
+        return new VaultExecutorDto(vault.VaultId, vault.VaultName, current, pastHistory, invitations.Pending, invitations.Latest);
     }
 
     private void EnqueueEmails(IReadOnlyList<EmailMessage> emails)

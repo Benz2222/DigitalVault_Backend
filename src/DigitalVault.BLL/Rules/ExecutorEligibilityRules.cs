@@ -11,11 +11,25 @@ public sealed record EligibilityEvaluation(bool IsEligible, string? FailureCode,
     public static EligibilityEvaluation Ineligible(string code, string reason) => new(false, code, reason);
 }
 
+/// <summary>Which checks apply when evaluating an executor.</summary>
+public enum EligibilityMode
+{
+    /// <summary>A professional is being chosen (random pool, nomination by id, admin reassign): every check applies.</summary>
+    ChoosingProfessional,
+
+    /// <summary>A nominated professional accepts a Pending assignment: no re-verification, but accepting/capacity still apply.</summary>
+    AcceptingNomination,
+
+    /// <summary>Re-check of someone who already holds an Active assignment (an invited executor has no profile): only account/relationship checks.</summary>
+    ExistingHolder,
+}
+
 public static class ExecutorEligibilityRules
 {
     public const string NotEligibleCode = "EXECUTOR_NOT_ELIGIBLE";
 
-    public static EligibilityEvaluation Evaluate(ExecutorCandidateSnapshot? candidate, int maxActiveCases, DateTime now)
+    public static EligibilityEvaluation Evaluate(
+        ExecutorCandidateSnapshot? candidate, int maxActiveCases, DateTime now, EligibilityMode mode = EligibilityMode.ChoosingProfessional)
     {
         if (candidate is null)
         {
@@ -47,9 +61,19 @@ public static class ExecutorEligibilityRules
             return EligibilityEvaluation.Ineligible(NotEligibleCode, "A beneficiary of the vault cannot be assigned as its executor.");
         }
 
-        if (candidate.HasEndedAssignmentOnVault)
+        if (mode == EligibilityMode.ChoosingProfessional && !candidate.IsVerifiedProfessional)
+        {
+            return EligibilityEvaluation.Ineligible(NotEligibleCode, "The selected user is not a verified executor professional.");
+        }
+
+        if (mode == EligibilityMode.ChoosingProfessional && candidate.HasEndedAssignmentOnVault)
         {
             return EligibilityEvaluation.Ineligible(NotEligibleCode, "This executor previously declined, was revoked, or was replaced for this vault.");
+        }
+
+        if (mode == EligibilityMode.ExistingHolder)
+        {
+            return EligibilityEvaluation.Eligible;
         }
 
         if (!candidate.IsAcceptingCases)
@@ -66,9 +90,10 @@ public static class ExecutorEligibilityRules
         return EligibilityEvaluation.Eligible;
     }
 
-    public static void EnsureEligible(ExecutorCandidateSnapshot? candidate, int maxActiveCases, DateTime now)
+    public static void EnsureEligible(
+        ExecutorCandidateSnapshot? candidate, int maxActiveCases, DateTime now, EligibilityMode mode = EligibilityMode.ChoosingProfessional)
     {
-        var result = Evaluate(candidate, maxActiveCases, now);
+        var result = Evaluate(candidate, maxActiveCases, now, mode);
         if (!result.IsEligible)
         {
             throw new BusinessRuleException(result.FailureReason!, result.FailureCode!);

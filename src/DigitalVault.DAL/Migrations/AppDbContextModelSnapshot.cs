@@ -961,6 +961,82 @@ namespace DigitalVault.DAL.Migrations
                     b.ToTable("INTEGRATION_SETTINGS", (string)null);
                 });
 
+            modelBuilder.Entity("DigitalVault.DAL.Entities.Invitation", b =>
+                {
+                    b.Property<int>("InvitationId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("InvitationId"));
+
+                    b.Property<Guid>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("InvitationType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int>("InvitedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("RespondedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("RespondedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("VaultId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("InvitationId");
+
+                    b.HasIndex("InvitedByUserId");
+
+                    b.HasIndex("RespondedByUserId");
+
+                    b.HasIndex(new[] { "Email" }, "IX_INVITATIONS_Email");
+
+                    b.HasIndex(new[] { "TokenHash" }, "UQ_INVITATIONS_TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "VaultId", "InvitationType" }, "UQ_INVITATIONS_VaultId_Type_Pending")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'Pending'");
+
+                    b.ToTable("INVITATIONS", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_INVITATIONS_InvitationType", "\"InvitationType\" IN ('Executor', 'Beneficiary')");
+
+                            t.HasCheckConstraint("CK_INVITATIONS_Status", "\"Status\" IN ('Pending', 'Accepted', 'Declined', 'Revoked', 'Expired')");
+                        });
+                });
+
             modelBuilder.Entity("DigitalVault.DAL.Entities.LegalVerification", b =>
                 {
                     b.Property<int>("VerificationId")
@@ -2394,6 +2470,35 @@ namespace DigitalVault.DAL.Migrations
                     b.Navigation("ActorUser");
 
                     b.Navigation("Request");
+                });
+
+            modelBuilder.Entity("DigitalVault.DAL.Entities.Invitation", b =>
+                {
+                    b.HasOne("DigitalVault.DAL.Entities.User", "InvitedByUser")
+                        .WithMany()
+                        .HasForeignKey("InvitedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_Invitations_InvitedBy");
+
+                    b.HasOne("DigitalVault.DAL.Entities.User", "RespondedByUser")
+                        .WithMany()
+                        .HasForeignKey("RespondedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_Invitations_RespondedBy");
+
+                    b.HasOne("DigitalVault.DAL.Entities.Vault", "Vault")
+                        .WithMany()
+                        .HasForeignKey("VaultId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_Invitations_Vaults");
+
+                    b.Navigation("InvitedByUser");
+
+                    b.Navigation("RespondedByUser");
+
+                    b.Navigation("Vault");
                 });
 
             modelBuilder.Entity("DigitalVault.DAL.Entities.LegalVerification", b =>

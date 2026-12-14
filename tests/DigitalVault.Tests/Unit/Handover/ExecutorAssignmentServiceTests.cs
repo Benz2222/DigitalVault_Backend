@@ -62,6 +62,7 @@ public sealed class ExecutorAssignmentServiceTests
             vaults,
             handovers,
             selection,
+            new FakeInvitationRepository(),
             notifications,
             audit,
             tx,
@@ -189,9 +190,9 @@ public sealed class ExecutorAssignmentServiceTests
     }
 
     [Fact]
-    public async Task DeclineAssignmentAsync_OnActiveVault_RandomlyAssignsReplacementOrNotifiesAdminWhenEmpty()
+    public async Task DeclineAssignmentAsync_OnActiveVault_DoesNotRandomAssign_AndTellsOwnerThereIsNoExecutor()
     {
-        var (sut, assignments, vaults, _, notifRepo, audit, tx, emails, _, clock) = CreateSut(currentUserId: 20, randomValues: 0);
+        var (sut, assignments, vaults, _, notifRepo, audit, _, emails, _, clock) = CreateSut(currentUserId: 20, randomValues: 0);
         var declined = new ExecutorAssignment
         {
             ExecutorAssignmentId = 8,
@@ -208,42 +209,21 @@ public sealed class ExecutorAssignmentServiceTests
         assignments.Candidates.Add(new ExecutorCandidateSnapshot(
             24, "Exec 24", "e24@test.dev", UserStatus.Active, null, true, false, false, 0, false, false));
 
-        var saveBefore = tx.SaveChangesCallCount;
         var dto = await sut.DeclineAssignmentAsync(8, new DeclineAssignmentRequest("Too busy"));
 
         Assert.Equal("Declined", dto.Status);
-        Assert.True(assignments.SaveChangesAtLastAdd > saveBefore);
-        Assert.Contains(assignments.Assignments, a => a.ExecutorId == 24 && a.Status == ExecutorAssignmentStatus.Pending);
+        Assert.Single(assignments.Assignments); // the candidate was NOT picked
         Assert.Contains(audit.Entries, e => e.Action == AuditActions.ExecutorDeclined);
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.ExecutorRandomAssigned);
-        Assert.Equal(3, emails.Enqueued.Count); // owner declined + new executor + owner assigned
-
-        // When no candidate is available, owner & admin are notified and failure is audited
-        var (sutEmpty, assignmentsEmpty, vaultsEmpty, _, notifEmpty, auditEmpty, _, emailsEmpty, _, clockEmpty) = CreateSut(currentUserId: 20);
-        assignmentsEmpty.Assignments.Add(new ExecutorAssignment
-        {
-            ExecutorAssignmentId = 9,
-            VaultId = 1,
-            ExecutorId = 20,
-            Status = ExecutorAssignmentStatus.Pending,
-            AssignmentMethod = ExecutorAssignmentMethod.OwnerNominated,
-            AssignedAt = clockEmpty.UtcNow.AddDays(-1),
-            AcceptDeadline = clockEmpty.UtcNow.AddDays(6),
-            Vault = vaultsEmpty.Vaults[0],
-            Executor = new User { UserId = 20, FullName = "Exec 20", Email = "e20@test.dev", Status = UserStatus.Active },
-        });
-
-        await sutEmpty.DeclineAssignmentAsync(9, new DeclineAssignmentRequest("Unavailable"));
-        Assert.Contains(auditEmpty.Entries, e => e.Action == AuditActions.ExecutorRandomAssignmentFailed && e.Result == AuditResults.Failure);
-        Assert.Contains(notifEmpty.Items, n => n.UserId == 10 && n.Type == "ExecutorAssignmentFailed");
-        Assert.Contains(notifEmpty.Items, n => n.UserId == 900 && n.Type == "ExecutorAssignmentFailed");
-        Assert.Equal(2, emailsEmpty.Enqueued.Count);
+        Assert.DoesNotContain(audit.Entries, e => e.Action == AuditActions.ExecutorRandomAssigned);
+        Assert.DoesNotContain(audit.Entries, e => e.Action == AuditActions.ExecutorRandomAssignmentFailed);
+        Assert.Contains(notifRepo.Items, n => n.UserId == 10 && n.Type == "ExecutorDeclined" && n.Message.Contains("no executor"));
+        Assert.Single(emails.Enqueued); // only the owner is told
     }
 
     [Fact]
-    public async Task RevokeAsync_OnActiveVault_RevokesAndRandomlyAssignsReplacement()
+    public async Task RevokeAsync_OnActiveVault_Succeeds_WithoutRandomAssignment_AndTellsOwner()
     {
-        var (sut, assignments, vaults, _, _, audit, _, emails, _, clock) = CreateSut(currentUserId: 10, randomValues: 0);
+        var (sut, assignments, vaults, _, notifRepo, audit, _, emails, _, clock) = CreateSut(currentUserId: 10, randomValues: 0);
         var current = new ExecutorAssignment
         {
             ExecutorAssignmentId = 9,
@@ -256,24 +236,25 @@ public sealed class ExecutorAssignmentServiceTests
             Executor = new User { UserId = 20, FullName = "Exec 20", Email = "e20@test.dev", Status = UserStatus.Active },
         };
         assignments.Assignments.Add(current);
+        // A professional exists, but revoking must not pick one (and must also work when none exists).
         assignments.Candidates.Add(new ExecutorCandidateSnapshot(
             22, "Exec 22", "e22@test.dev", UserStatus.Active, null, true, false, false, 0, false, false));
 
         var result = await sut.RevokeAsync(1);
 
         Assert.Equal(ExecutorAssignmentStatus.Revoked, current.Status);
-        Assert.NotNull(result.Current);
-        Assert.Equal(22, result.Current!.ExecutorId);
-        Assert.Equal("SystemRandom", result.Current.AssignmentMethod);
+        Assert.Null(result.Current);
+        Assert.Single(assignments.Assignments);
         Assert.Contains(audit.Entries, e => e.Action == AuditActions.ExecutorRevoked);
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.ExecutorRandomAssigned);
-        Assert.Equal(3, emails.Enqueued.Count); // revoked exec + new exec + owner
+        Assert.DoesNotContain(audit.Entries, e => e.Action == AuditActions.ExecutorRandomAssigned);
+        Assert.Contains(notifRepo.Items, n => n.UserId == 10 && n.Type == "VaultHasNoExecutor");
+        Assert.Equal(2, emails.Enqueued.Count); // revoked executor + owner notice
     }
 
     [Fact]
-    public async Task ProcessExpiredAssignmentsAsync_ExpiresOverdueAndRandomsReplacementOnActiveVault()
+    public async Task ProcessExpiredAssignmentsAsync_ExpiresOverdue_DoesNotRandomAssign_AndTellsOwner()
     {
-        var (sut, assignments, vaults, _, _, audit, _, emails, _, clock) = CreateSut(currentUserId: 10, randomValues: 0);
+        var (sut, assignments, vaults, _, notifRepo, audit, _, emails, _, clock) = CreateSut(currentUserId: 10, randomValues: 0);
         var expired = new ExecutorAssignment
         {
             ExecutorAssignmentId = 11,
@@ -294,10 +275,11 @@ public sealed class ExecutorAssignmentServiceTests
         Assert.Equal(1, count);
         Assert.Equal(ExecutorAssignmentStatus.Declined, expired.Status);
         Assert.Equal("Accept SLA expired", expired.EndReason);
-        Assert.Contains(assignments.Assignments, a => a.ExecutorId == 23 && a.Status == ExecutorAssignmentStatus.Pending);
+        Assert.Single(assignments.Assignments);
         Assert.Contains(audit.Entries, e => e.Action == AuditActions.ExecutorTimedOut);
-        Assert.Contains(audit.Entries, e => e.Action == AuditActions.ExecutorRandomAssigned);
-        Assert.Equal(3, emails.Enqueued.Count);
+        Assert.DoesNotContain(audit.Entries, e => e.Action == AuditActions.ExecutorRandomAssigned);
+        Assert.Contains(notifRepo.Items, n => n.UserId == 10 && n.Type == "ExecutorAcceptExpired");
+        Assert.Single(emails.Enqueued);
     }
 
     [Fact]

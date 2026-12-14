@@ -152,13 +152,10 @@ public sealed class AdminHandoverInterventionIntegrationTests : AdminIntegration
         await WithDbAsync(async db =>
         {
             (await db.Users.SingleAsync(u => u.UserId == locked.UserId)).Status = UserStatus.Locked;
-            db.ProfessionalProfiles.Add(new DigitalVault.DAL.Entities.ProfessionalProfile
-            {
-                UserId = notAccepting.UserId,
-                ProfessionType = ProfessionalType.Executor,
-                MaxActiveCases = 5,
-                IsAcceptingCases = false,
-            });
+            // Seeded executors already have a verified profile: this one stops accepting cases.
+            var profile = await db.ProfessionalProfiles.SingleAsync(p => p.UserId == notAccepting.UserId);
+            profile.MaxActiveCases = 5;
+            profile.IsAcceptingCases = false;
             await db.SaveChangesAsync();
         });
 
@@ -198,13 +195,9 @@ public sealed class AdminHandoverInterventionIntegrationTests : AdminIntegration
         await WithDbAsync(async db =>
         {
             (await db.Users.SingleAsync(u => u.UserId == lockedExec.UserId)).Status = UserStatus.Locked;
-            db.ProfessionalProfiles.Add(new DigitalVault.DAL.Entities.ProfessionalProfile
-            {
-                UserId = busyExec.UserId,
-                ProfessionType = ProfessionalType.Executor,
-                MaxActiveCases = 5,
-                IsAcceptingCases = false,
-            });
+            var busyProfile = await db.ProfessionalProfiles.SingleAsync(p => p.UserId == busyExec.UserId);
+            busyProfile.MaxActiveCases = 5;
+            busyProfile.IsAcceptingCases = false;
 
             // The vault owner also holds the Executor role; the vault beneficiary too.
             var executorRole = await db.Roles.SingleAsync(r => r.RoleName == RoleNames.Executor);

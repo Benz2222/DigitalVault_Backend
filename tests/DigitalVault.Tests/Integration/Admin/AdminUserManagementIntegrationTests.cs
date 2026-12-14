@@ -567,7 +567,7 @@ public sealed class AdminUserManagementIntegrationTests : AdminIntegrationTestBa
     public async Task Given_ExecutorWithoutProfile_When_AdminUpdatesProfile_Then_ProfileCreated()
     {
         var (_, adminToken) = await SeedAdminAsync();
-        var (exec, _) = await SeedAndLoginAsync("Exec", "exec", RoleNames.Executor);
+        var (exec, _) = await SeedInvitedStyleExecutorAsync("Exec", "exec");
         Assert.False(await WithDbAsync(db => db.ProfessionalProfiles.AnyAsync(p => p.UserId == exec.UserId)));
 
         var resp = await PutJsonAsync($"{Base}/users/{exec.UserId}/professional-profile", new { maxActiveCases = 2, isAcceptingCases = true }, adminToken);

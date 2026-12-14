@@ -108,7 +108,8 @@ public sealed class LegalReviewServiceTests
             DateTime now,
             int verifierId = 101,
             bool withDeathCert = true,
-            bool withAllocations = true)
+            bool withAllocations = true,
+            bool withSupportingEvidence = false)
     {
         var owner = new User { UserId = 10, FullName = "Owner One", Email = "owner@test.dev", Status = UserStatus.Active };
         var executor = new User { UserId = 20, FullName = "Exec One", Email = "exec@test.dev", Status = UserStatus.Active };
@@ -250,6 +251,27 @@ public sealed class LegalReviewServiceTests
         handovers.AddDocument(cert);
         req.HandoverDocuments.Add(cert);
 
+        if (withSupportingEvidence)
+        {
+            var evidence = new HandoverDocument
+            {
+                RequestId = req.RequestId,
+                DocumentType = HandoverDocumentType.SupportingEvidence,
+                Status = HandoverDocumentStatus.Active,
+                FileName = "hospital-note.pdf",
+                FileType = "application/pdf",
+                StoragePath = $"handover/{req.RequestId}/evidence.bin",
+                IsEncrypted = true,
+                Sha256 = sha,
+                SizeBytes = docBytes.LongLength,
+                ReviewRound = 1,
+                UploadedBy = executor.UserId,
+                CreatedAt = now.AddHours(-4),
+            };
+            handovers.AddDocument(evidence);
+            req.HandoverDocuments.Add(evidence);
+        }
+
         return (vault, req, verification, execAssignment, cert);
     }
 
@@ -333,13 +355,31 @@ public sealed class LegalReviewServiceTests
     }
 
     [Fact]
-    public async Task ApproveAsync_WithoutDeathCertificate_SucceedsAndSignsWithNullCertHash()
+    public async Task ApproveAsync_WithoutEvidenceDocument_Throws422EvidenceRequired_AndKeepsState()
+    {
+        var (sut, handovers, verifications, vaults, assignments, _, _, _, _, _, clock, storage, encryption, _) =
+            CreateSut(verifierUserId: 101);
+
+        var (_, req, verification, _, _) = SeedPendingLegalCase(
+            vaults, handovers, verifications, assignments, storage, encryption, clock.UtcNow, withDeathCert: false);
+
+        var ex = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            sut.ApproveAsync(req.RequestId, new ApproveCaseRequest("No evidence at all")));
+
+        Assert.Equal("EVIDENCE_REQUIRED", ex.Code);
+        Assert.Equal(HandoverRequestStatus.Pending_Legal, req.Status);
+        Assert.Equal(LegalVerificationStatus.Pending, verification.Status);
+    }
+
+    [Fact]
+    public async Task ApproveAsync_WithSupportingEvidenceButNoDeathCertificate_SucceedsAndSignsWithNullCertHash()
     {
         var (sut, handovers, verifications, vaults, assignments, _, _, _, _, _, clock, storage, encryption, signingKeys) =
             CreateSut(verifierUserId: 101);
 
         var (_, req, verification, _, _) = SeedPendingLegalCase(
-            vaults, handovers, verifications, assignments, storage, encryption, clock.UtcNow, withDeathCert: false);
+            vaults, handovers, verifications, assignments, storage, encryption, clock.UtcNow,
+            withDeathCert: false, withSupportingEvidence: true);
 
         var result = await sut.ApproveAsync(req.RequestId, new ApproveCaseRequest("Approved without cert"));
 

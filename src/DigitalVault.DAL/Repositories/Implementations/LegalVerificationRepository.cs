@@ -38,6 +38,7 @@ internal sealed class LegalVerificationRepository : ILegalVerificationRepository
 
     public Task<LegalVerification?> GetLatestByRequestAsync(int requestId, CancellationToken ct = default)
         => _context.LegalVerifications.AsNoTracking()
+            .Include(v => v.Verifier)
             .Where(v => v.RequestId == requestId)
             .OrderByDescending(v => v.Round)
             .FirstOrDefaultAsync(ct);

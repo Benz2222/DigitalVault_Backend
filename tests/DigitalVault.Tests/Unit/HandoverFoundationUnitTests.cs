@@ -22,6 +22,7 @@ public sealed class HandoverFoundationUnitTests
     [InlineData(HandoverRequestStatus.Approved, HandoverAction.ReleaseGrants, HandoverRequestStatus.In_Progress)]
     [InlineData(HandoverRequestStatus.In_Progress, HandoverAction.CompleteHandover, HandoverRequestStatus.Completed)]
     [InlineData(HandoverRequestStatus.Pending_Legal, HandoverAction.OwnerHalt, HandoverRequestStatus.Cancelled)]
+    [InlineData(HandoverRequestStatus.Approved, HandoverAction.OwnerHalt, HandoverRequestStatus.Cancelled)]
     [InlineData(HandoverRequestStatus.In_Progress, HandoverAction.AdminCancel, HandoverRequestStatus.Cancelled)]
     public void HandoverStateMachine_ValidTransitions_ReturnExpectedNextStatus(
         HandoverRequestStatus from, HandoverAction action, HandoverRequestStatus expected)
@@ -31,7 +32,6 @@ public sealed class HandoverFoundationUnitTests
     }
 
     [Theory]
-    [InlineData(HandoverRequestStatus.Approved, HandoverAction.OwnerHalt)]
     [InlineData(HandoverRequestStatus.In_Progress, HandoverAction.OwnerHalt)]
     [InlineData(HandoverRequestStatus.Completed, HandoverAction.AdminCancel)]
     [InlineData(HandoverRequestStatus.Rejected, HandoverAction.SubmitForLegalReview)]

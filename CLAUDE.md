@@ -78,7 +78,7 @@ Chi tiết và lý do lựa chọn: `docs/architecture/backend-architecture.md`.
 1. **Actor lấy từ JWT**, không bao giờ từ body/query/route (`UserId`, `OwnerId`, `UploadedBy`... do client gửi đều bị bỏ qua).
 2. **RBAC + resource check**: mọi endpoint kiểm tra role **và** quyền trên resource (ownership / executor assignment / legal assignment / beneficiary grant). Query luôn được scope theo actor → chống IDOR. Resource không thuộc quyền trả **404**.
 3. Không có role **Staff**. Roles hợp lệ: `Owner`, `Executor`, `LegalVerifier`, `Beneficiary`, `Admin`. Role do server gán, không nhận từ client khi đăng ký.
-4. **Executor**: Owner được chỉ định; nếu không, hệ thống random **chỉ trong tập Executor đủ điều kiện** (CSPRNG), assignment được lưu và audit.
+4. **Executor**: Owner có thể mời một user bất kỳ qua email (role `Executor` do server thêm khi người đó chấp nhận) hoặc chọn một chuyên gia Executor đã được Admin xác minh; hệ thống chỉ random khi mở case mà vault chưa có Executor (và khi thay Executor trong case), **chỉ trong tập chuyên gia Executor đã xác minh và đủ điều kiện** (CSPRNG). Assignment được lưu và audit; token lời mời chỉ lưu hash, không log/audit/trả qua API.
 5. **Death certificate**: chỉ Executor được giao (assignment Active, đúng case) mới upload được; Owner không có endpoint upload; mọi upload được audit.
 6. **Beneficiary**: chỉ truy cập sau khi case **Approved** và chỉ phần tài sản có grant cho chính họ; yêu cầu step-up OTP.
 7. Mật khẩu hash bằng `PasswordHasher<T>` (PBKDF2); OTP/refresh token chỉ lưu **hash**; TOTP secret lưu **mã hóa**.

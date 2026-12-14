@@ -137,7 +137,7 @@ public sealed class ProofOfLifeService : IProofOfLifeService
         return (policy.DefaultFrequencyDays, policy.DefaultGracePeriodDays);
     }
 
-    private static ProofOfLife NewRow(int ownerId, int intervalDays, int graceDays, DateTime now) => new()
+    internal static ProofOfLife NewRow(int ownerId, int intervalDays, int graceDays, DateTime now) => new()
     {
         UserId = ownerId,
         FrequencyDays = intervalDays,

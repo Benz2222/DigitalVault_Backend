@@ -20,6 +20,8 @@ public sealed class VaultService : IVaultService
     private readonly IAssetRepository _assets;
     private readonly IDocumentRepository _documents;
     private readonly IExecutorAssignmentRepository _executorAssignments;
+    private readonly IInvitationRepository _invitations;
+    private readonly IProofOfLifeRepository _proofOfLife;
     private readonly VaultChangeGuard _guard;
     private readonly IPlanLimitService _limits;
     private readonly IEncryptionService _encryption;
@@ -34,6 +36,8 @@ public sealed class VaultService : IVaultService
         IAssetRepository assets,
         IDocumentRepository documents,
         IExecutorAssignmentRepository executorAssignments,
+        IInvitationRepository invitations,
+        IProofOfLifeRepository proofOfLife,
         VaultChangeGuard guard,
         IPlanLimitService limits,
         IEncryptionService encryption,
@@ -47,6 +51,8 @@ public sealed class VaultService : IVaultService
         _assets = assets;
         _documents = documents;
         _executorAssignments = executorAssignments;
+        _invitations = invitations;
+        _proofOfLife = proofOfLife;
         _guard = guard;
         _limits = limits;
         _encryption = encryption;
@@ -102,6 +108,32 @@ public sealed class VaultService : IVaultService
                 Status = VaultStatus.Active, // no Draft step and no activate endpoint
             };
             _vaults.Add(vault);
+
+            // The proof-of-life schedule starts with the first vault (defaults from the runtime policy, first ping = now).
+            var polRow = await _proofOfLife.GetForUpdateAsync(ownerId, token);
+            if (polRow is null)
+            {
+                var (frequencyDays, graceDays) = _policies is not null
+                    ? await GetPolicyDefaultsAsync(token)
+                    : (ProofOfLifeService.DefaultIntervalDays, ProofOfLifeService.DefaultGraceDays);
+                _proofOfLife.Add(ProofOfLifeService.NewRow(ownerId, frequencyDays, graceDays, _clock.UtcNow));
+            }
+            else
+            {
+                // An owner who closed all vaults and now starts again gets a fresh schedule (their chosen intervals are kept).
+                var live = await _vaults.GetPageAsync(
+                    ownerId, [VaultStatus.Active, VaultStatus.UnderHandover, VaultStatus.Released], 1, 1, token);
+                if (live.TotalCount == 0)
+                {
+                    var now = _clock.UtcNow;
+                    polRow.Status = ProofOfLifeStatus.Active;
+                    polRow.LastPingAt = now;
+                    polRow.NextPingDue = now.AddDays(polRow.FrequencyDays);
+                    polRow.MissedCount = 0;
+                    polRow.LastReminderSentAt = null;
+                }
+            }
+
             await _tx.SaveChangesAsync(token); // identity key needed for the audit entry
             _audit.Record(AuditActions.VaultCreated, ownerId, true, vault.VaultId, "Vault");
             return new VaultDto(vault.VaultId, vault.VaultName, vault.Description, vault.Status.ToString(), 0,
@@ -238,9 +270,23 @@ public sealed class VaultService : IVaultService
                 openAssignment.EndReason = "Vault closed by owner.";
             }
 
+            var pendingInvitation = await _invitations.GetPendingForUpdateAsync(vault.VaultId, InvitationType.Executor, token);
+            if (pendingInvitation is not null)
+            {
+                pendingInvitation.Status = InvitationStatus.Revoked;
+                pendingInvitation.RespondedAt = _clock.UtcNow;
+                _audit.Record(AuditActions.InvitationRevoked, ownerId, true, pendingInvitation.InvitationId, "Invitation");
+            }
+
             vault.Status = VaultStatus.Closed;
             _audit.Record(AuditActions.VaultDeleted, ownerId, true, vault.VaultId, "Vault");
         }, ct: ct);
+    }
+
+    private async Task<(int FrequencyDays, int GraceDays)> GetPolicyDefaultsAsync(CancellationToken ct)
+    {
+        var policy = await _policies!.GetProofOfLifePolicyAsync(ct);
+        return (policy.DefaultFrequencyDays, policy.DefaultGracePeriodDays);
     }
 
     private static VaultDto ToDto(VaultListItem row)

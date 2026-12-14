@@ -205,16 +205,16 @@ Auth công khai bổ sung: `POST /auth/login` và `POST /auth/google` trả **20
 | GET | `/owner/proof-of-life` | Owner | `{ intervalDays, graceDays, lastConfirmedAt, nextDueAt, status }` |
 | POST | `/owner/proof-of-life/confirm` | Owner | Xác nhận còn sống (không body) → cập nhật `NextDueAt` |
 | PUT | `/owner/proof-of-life/settings` | Owner | `{ intervalDays, graceDays }` trong giới hạn |
-| GET | `/owner/executors/eligible` | Owner | `?vaultId=&search=&page=` → `[{ userId, fullName, organization }]` (không email/phone) |
+| GET | `/owner/executors/eligible` | Owner | `?vaultId=&search=&page=` → `[{ userId, fullName }]` (không email/phone); chỉ **chuyên gia Executor đã được Admin xác minh** |
 | GET | `/owner/handover-cases` | Owner | Các case trên vault của mình (trạng thái, thời gian, không tài liệu) |
 | POST | `/owner/step-up/request` | Owner | Gửi OTP step-up cho luồng `halt` → `{ expiresAt }` |
-| POST | `/owner/handover-cases/{caseId}/halt` | Owner(own) | "Tôi vẫn còn sống" — cần step-up OTP; chỉ khi case **trước Approved** ⇒ Cancelled |
+| POST | `/owner/handover-cases/{caseId}/halt` | Owner(own) | "Tôi vẫn còn sống" — cần step-up OTP; khi case **chưa release** (mọi trạng thái trước `In_Progress`, kể cả `Approved`) ⇒ Cancelled |
 | GET | `/owner/vaults/{vaultId}/access-log` | Owner(own) | **OWN-5** ai đã xem/tải gì trong kho (Executor, LegalVerifier, Beneficiary, Admin), phân trang, lọc thời gian |
 | PUT | `/vaults/{vaultId}/handover-instructions` | Owner(own) | **EXE-2** hướng dẫn bàn giao cho cả kho (mã hóa); hợp đồng chi tiết ở §5 (đã implement đợt 2) |
 | PUT | `/vaults/{vaultId}/assets/{assetId}/handover-instructions` | Owner(own) | **EXE-2** hướng dẫn cho từng tài sản; hợp đồng chi tiết ở §6 (đã implement đợt 2) |
 | POST | `/vaults/{vaultId}/beneficiary-allocations` | Owner(own) | **OWN-2** chỉ định người thụ hưởng cho cả kho (nhóm tài sản): `{ email, percentage }` → tạo phân bổ cho mọi tài sản Active |
 
-**Rules:** `halt` là cơ chế chống khai tử sai/gian lận; sau `Approved` chỉ Admin xử lý. Owner **không** có endpoint upload giấy chứng tử.
+**Rules:** `halt` là cơ chế chống khai tử sai/gian lận; từ `In_Progress` (đã release) chỉ Admin xử lý. Owner **không** có endpoint upload giấy chứng tử.
 
 ---
 
@@ -232,14 +232,43 @@ Auth công khai bổ sung: `POST /auth/login` và `POST /auth/google` trả **20
 | PUT | `/vaults/{vaultId}` | Owner(own) | `{ name, description, version }` |
 | DELETE | `/vaults/{vaultId}` | Owner(own) | Soft delete (Closed; asset, allocation, document Active → Revoked) — chỉ khi Active và không có hồ sơ bàn giao mở, ngược lại 409 |
 | GET | `/vaults/{vaultId}/readiness` | Owner(own) | Checklist: có asset, mỗi asset phân bổ đủ 100%, beneficiary có tài khoản Active, có executor |
-| GET | `/vaults/{vaultId}/executor` | Owner(own) | Assignment hiện tại + lịch sử |
-| PUT | `/vaults/{vaultId}/executor` | Owner(own) | `{ executorUserId }` — nominate (Method OwnerNominated, Status Pending) |
-| DELETE | `/vaults/{vaultId}/executor` | Owner(own) | Thu hồi; nếu vault Active ⇒ random người thay thế |
+| GET | `/vaults/{vaultId}/executor` | Owner(own) | Assignment hiện tại + lịch sử + `pendingInvitation` / `latestInvitation` (lời mời qua email) |
+| PUT | `/vaults/{vaultId}/executor` | Owner(own) | `{ executorUserId }` — nominate **chuyên gia đã xác minh** (Method OwnerNominated, Status Pending); thu hồi lời mời `Pending` nếu có |
+| DELETE | `/vaults/{vaultId}/executor` | Owner(own) | Thu hồi; **không** random người thay thế (chỉ thông báo Owner "vault chưa có executor"), luôn thành công kể cả khi không có chuyên gia |
+| POST | `/vaults/{vaultId}/executor-invitations` | Owner(own) | `{ email }` → **201** `ExecutorInvitationDto`; rate limit `sensitive` (xem §5b) |
+| DELETE | `/vaults/{vaultId}/executor-invitations/{invitationId}` | Owner(own) | **204**; chỉ lời mời `Pending` |
 
 **Business rules**
+- Tạo vault tạo luôn dòng proof-of-life của Owner nếu chưa có (mặc định theo runtime policy, `lastConfirmedAt = now`). Nếu đã có dòng nhưng Owner không còn vault nào `Active`/`UnderHandover`/`Released` (đã đóng hết) thì dòng được **khởi động lại** (`Active`, `lastConfirmedAt = now`, đếm trễ về 0, giữ chu kỳ Owner đã chọn). `ProofOfLifeJob` bù dòng cho Owner đã có vault Active nhưng chưa có dòng (bắt đầu từ lúc job chạy; bước chạy cuối cùng của job).
 - **Không có bước activate** (đã bỏ 03/12/2026): vault tạo ra là Active. Việc random Executor khi chưa có ai được chọn xảy ra **lúc mở hồ sơ bàn giao** (phần của Executor/handover), không phải lúc tạo vault. `readiness` chỉ là checklist tham khảo.
-- Executor nominate phải **eligible** (xem `handover-workflow.md` §4). Executor từ chối ⇒ Owner được thông báo; nếu sau `Executor.AcceptSlaDays` Owner không chọn người khác ⇒ random.
+- Executor nominate phải **eligible** (xem `handover-workflow.md` §4). Executor từ chối hoặc quá `Executor.AcceptSlaDays` không trả lời ⇒ **không random ngay**: Owner được thông báo (in-app + email; vault `Active` không có case mở thì gợi ý mời/chọn người khác, ngược lại báo hệ thống sẽ chỉ định người thay). Random chỉ xảy ra khi mở hồ sơ bàn giao.
 - Vault `UnderHandover`/`Released`/`Closed` hoặc có `HandoverRequest` đang mở ⇒ chặn mọi sửa đổi vault/asset/phân bổ (409 `VAULT_NOT_EDITABLE` / `HANDOVER_IN_PROGRESS`). `GET` vault Closed vẫn đọc được.
+
+---
+
+## 5b. Lời mời Executor qua email (đã implement 15/12/2026)
+
+Mọi user thường có thể làm Executor nếu Owner mời qua email; role `Executor` do server thêm khi chấp nhận (vẫn 5 role). Token chỉ có trong link email (`Frontend__InvitationUrl` + `?token=...`), không bao giờ trả qua API.
+
+**Owner** — `/api/v1/vaults/{vaultId}/executor-invitations` (`RequireOwner`, scope theo chủ vault, vault lạ ⇒ 404):
+
+| Method | Path | Mô tả |
+| --- | --- | --- |
+| POST | `/vaults/{vaultId}/executor-invitations` | Body `{ email }` → **201** `{ id, email, status, createdAt, expiresAt, respondedAt }` (hết hạn sau 7 ngày). Lời mời `Pending` cũ bị thay (`Revoked`, = gửi lại/đổi email). Không tiết lộ email có tài khoản hay không (cùng phản hồi); nếu là user Active còn có thông báo in-app (không token). Rate limit `sensitive` (10/phút/user). Chống spam (đếm từ bảng `INVITATIONS`, trong transaction): cùng Owner + cùng email (chuẩn hóa) trong vòng 60 giây kể từ lời mời gần nhất (mọi vault, mọi trạng thái) ⇒ 409 `INVITATION_COOLDOWN`; email khác (sửa gõ nhầm) không bị chặn; quá 20 lời mời của một Owner trong 24 giờ gần nhất ⇒ 422 `INVITATION_DAILY_LIMIT`. Lỗi: 400 `VALIDATION_FAILED`; 409 `VAULT_CLOSED`/`VAULT_INVALID_STATE` (vault không sửa được hoặc đang có case mở), 409 `EXECUTOR_ALREADY_ASSIGNED` (đã có assignment Pending/Active, phải revoke trước), 409 `INVITATION_COOLDOWN`; 422 `CANNOT_INVITE_SELF`, 422 `INVITATION_DAILY_LIMIT` |
+| DELETE | `/vaults/{vaultId}/executor-invitations/{invitationId}` | **204**; chỉ lời mời `Pending` còn hạn, ngược lại 409 `INVITATION_INVALID_STATE`; lời mời của vault khác ⇒ 404 |
+
+`GET /vaults/{id}/executor` thêm `pendingInvitation` (null nếu không có lời mời `Pending` còn hạn) và `latestInvitation` (lời mời gần nhất, để Owner thấy `Declined`/`Expired`/...). `status` của lời mời hiển thị `Expired` khi dòng `Pending` đã quá `expiresAt` (kể cả khi job chưa đánh dấu).
+
+**Người được mời** — `/api/v1/invitations`:
+
+| Method | Path | Quyền | Mô tả |
+| --- | --- | --- | --- |
+| POST | `/invitations/lookup` | Ẩn danh, rate limit `auth` (10/phút/IP) | `{ token }` → `{ id, type, ownerName, vaultName, maskedEmail, status, expiresAt }`; token lạ ⇒ 404 `NOT_FOUND` |
+| GET | `/invitations` | Đăng nhập, role bất kỳ | Lời mời `Pending` còn hạn gửi tới email (đã chuẩn hóa) của user → `[{ id, type, ownerName, vaultName, status, createdAt, expiresAt }]` |
+| POST | `/invitations/{invitationId}/accept` | Đăng nhập | → `{ invitationId, status, vaultId, vaultName, executorAssignmentId }`. Lời mời của email khác ⇒ 404. 409 `INVITATION_INVALID_STATE` (không còn `Pending`), 409 `INVITATION_EXPIRED`, 409 `VAULT_INVALID_STATE`, 409 `EXECUTOR_ALREADY_ASSIGNED`; 422 `EXECUTOR_NOT_ELIGIBLE` (không Active, là Owner/Beneficiary Active của vault, hoặc có role Admin/LegalVerifier). Cùng access token dùng được ngay cho `/executor/*` (role đọc lại từ DB) |
+| POST | `/invitations/{invitationId}/decline` | Đăng nhập | → `{ invitationId, status, vaultId, vaultName }`; cùng lỗi 404/409 như accept |
+
+Audit: `Invitation.Created/Revoked/Accepted/Declined/Expired` (không ghi token), accept còn ghi `Executor.Accepted`. `HandoverTimeoutJob` đánh dấu `Expired` và thông báo Owner.
 
 ---
 
@@ -356,12 +385,12 @@ Serialize phân bổ đồng thời: mỗi lần thêm phân bổ làm đổi `C
 | GET | `/executor/cases` | Executor | Case của mình (lọc status) |
 | GET | `/executor/cases/{caseId}` | Executor(assigned) | Chi tiết: vault, owner, danh sách asset & beneficiary (không secret), timeline |
 | POST | `/executor/cases/{caseId}/accept` | Executor(assigned) | Case do hệ thống mở: Pending_Executor → Draft |
-| POST | `/executor/cases/{caseId}/decline` | Executor(assigned) | `{ reason }` ⇒ assignment Declined, hệ thống random người thay thế |
+| POST | `/executor/cases/{caseId}/decline` | Executor(assigned) | `{ reason }` ⇒ assignment Declined, hệ thống random người thay thế (trong case) |
 | POST | `/executor/cases/{caseId}/death-certificate` | Executor(assigned) | multipart `file` → DocumentType DeathCertificate (bản cũ ⇒ Superseded) |
 | POST | `/executor/cases/{caseId}/documents` | Executor(assigned) | multipart `file`, `documentType` (SupportingEvidence/AdditionalInformation) |
 | GET | `/executor/cases/{caseId}/documents` | Executor(assigned) | Metadata |
 | GET | `/executor/cases/{caseId}/documents/{documentId}/content` | Executor(assigned) | Download |
-| POST | `/executor/cases/{caseId}/submit` | Executor(assigned) | `{ note }` ⇒ Pending_Legal; hệ thống phân công LegalVerifier |
+| POST | `/executor/cases/{caseId}/submit` | Executor(assigned) | `{ note }` ⇒ Pending_Legal; hệ thống phân công LegalVerifier. Cần ≥1 tài liệu Active (DeathCertificate/SupportingEvidence/AdditionalInformation), thiếu ⇒ 422 `EVIDENCE_REQUIRED` |
 | POST | `/executor/cases/{caseId}/complete` | Executor(assigned) | `{ note? }` (tối đa 1000); In_Progress → Completed, Vault → Closed. Thủ công: Beneficiary xác nhận nhận **không** tự đóng vault; sai trạng thái ⇒ 409 `HANDOVER_INVALID_STATE` |
 
 **Rules:** chi tiết điều kiện từng bước ở `handover-workflow.md`. Executor **không** xem secret/tài liệu asset của Owner. Executor không chọn LegalVerifier.
@@ -411,7 +440,7 @@ Các hành động thay đổi trạng thái nằm ở module của từng actor
 | POST | `/legal/cases/{caseId}/reject` | LegalVerifier(assigned) | `{ comment }` bắt buộc ⇒ Rejected |
 | POST | `/legal/cases/{caseId}/request-info` | LegalVerifier(assigned) | `{ comment }` bắt buộc ⇒ Additional_Info |
 
-**Rules:** chỉ quyết định khi case `Pending_Legal` và verifier là người được giao của vòng hiện tại; approve yêu cầu có DeathCertificate Active. Verifier không được là Owner/Beneficiary/Executor của vault.
+**Rules:** chỉ quyết định khi case `Pending_Legal` và verifier là người được giao của vòng hiện tại; approve yêu cầu có ít nhất một tài liệu Active loại `DeathCertificate`/`SupportingEvidence`/`AdditionalInformation`, nếu không 422 `EVIDENCE_REQUIRED` (giống submit của Executor). Verifier không được là Owner/Beneficiary/Executor của vault.
 
 ---
 
@@ -518,4 +547,4 @@ Nội dung thông báo không chứa dữ liệu nhạy cảm (không tên tài 
 
 ### Danh mục audit action tối thiểu
 
-`Auth.Registered`, `Auth.LoginSucceeded`, `Auth.LoginFailed`, `Auth.LockedOut`, `Auth.RefreshTokenReuseDetected`, `Auth.PasswordChanged`, `Auth.TwoFactorChanged`, `Vault.Created/Updated/Deleted`, `Asset.Created/Updated/Deleted/SecretViewed`, `Vault.InstructionsUpdated`, `Asset.InstructionsUpdated`, `Allocation.Created/Updated/Revoked`, `AssetDocument.Uploaded/Removed/Downloaded`, `Beneficiary.Removed`, `ProofOfLife.SettingsUpdated`, `Executor.Nominated/RandomAssigned/Accepted/Declined/Revoked/Reassigned`, `ProofOfLife.Confirmed/Warning/Triggered`, `Handover.Opened/Accepted/Halted/Cancelled`, `Handover.DeathCertificateUploaded`, `Handover.DocumentUploaded`, `Handover.Submitted`, `Legal.VerifierAssigned/Approved/Rejected/InfoRequested`, `Handover.Released/Completed`, `Beneficiary.AssetViewed/DocumentDownloaded/ReceiptConfirmed`, `Admin.UserCreated/RolesChanged/UserLocked/SettingChanged/CaseReassigned/CaseCancelled`.
+`Auth.Registered`, `Auth.LoginSucceeded`, `Auth.LoginFailed`, `Auth.LockedOut`, `Auth.RefreshTokenReuseDetected`, `Auth.PasswordChanged`, `Auth.TwoFactorChanged`, `Vault.Created/Updated/Deleted`, `Asset.Created/Updated/Deleted/SecretViewed`, `Vault.InstructionsUpdated`, `Asset.InstructionsUpdated`, `Allocation.Created/Updated/Revoked`, `AssetDocument.Uploaded/Removed/Downloaded`, `Beneficiary.Removed`, `ProofOfLife.SettingsUpdated`, `Executor.Nominated/RandomAssigned/Accepted/Declined/Revoked/Reassigned`, `Invitation.Created/Revoked/Accepted/Declined/Expired`, `ProofOfLife.Confirmed/Warning/Triggered`, `Handover.Opened/Accepted/Halted/Cancelled`, `Handover.DeathCertificateUploaded`, `Handover.DocumentUploaded`, `Handover.Submitted`, `Legal.VerifierAssigned/Approved/Rejected/InfoRequested`, `Handover.Released/Completed`, `Beneficiary.AssetViewed/DocumentDownloaded/ReceiptConfirmed`, `Admin.UserCreated/RolesChanged/UserLocked/SettingChanged/CaseReassigned/CaseCancelled`.

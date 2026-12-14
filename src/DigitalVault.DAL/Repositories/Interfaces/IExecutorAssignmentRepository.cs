@@ -16,7 +16,8 @@ public sealed record ExecutorCandidateSnapshot(
     bool HasEndedAssignmentOnVault,
     bool HasOpenAssignmentOnVault,
     bool IsAcceptingCases = true,
-    int? ProfileMaxActiveCases = null);
+    int? ProfileMaxActiveCases = null,
+    bool IsVerifiedProfessional = true);
 
 public sealed record EligibleExecutorRow(int UserId, string FullName);
 
@@ -41,6 +42,10 @@ public interface IExecutorAssignmentRepository
     Task<PagedRows<EligibleExecutorRow>> GetEligibleExecutorsPageAsync(
         int ownerId, int? vaultId, int maxActiveCases, DateTime now, string? search, int page, int pageSize, CancellationToken ct = default);
 
+    /// <summary>
+    /// Snapshot of one user for one vault. <c>IsVerifiedProfessional</c> is true when the user has an Executor professional
+    /// profile verified by an Admin (needed only when a professional is chosen, not for someone who already holds the assignment).
+    /// </summary>
     Task<ExecutorCandidateSnapshot?> GetCandidateSnapshotAsync(
         int userId, int vaultId, DateTime now, CancellationToken ct = default);
 

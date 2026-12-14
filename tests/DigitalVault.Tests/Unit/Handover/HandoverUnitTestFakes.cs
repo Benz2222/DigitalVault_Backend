@@ -435,6 +435,14 @@ internal sealed class FakeHandoverRequestRepository : IHandoverRequestRepository
         => Task.FromResult(Documents.FirstOrDefault(d =>
             d.RequestId == requestId && d.DocumentType == HandoverDocumentType.DeathCertificate && d.Status == HandoverDocumentStatus.Active));
 
+    public Task<bool> HasActiveEvidenceAsync(int requestId, CancellationToken ct = default)
+        => Task.FromResult(Documents.Any(d =>
+            d.RequestId == requestId
+            && d.Status == HandoverDocumentStatus.Active
+            && d.DocumentType is HandoverDocumentType.DeathCertificate
+                or HandoverDocumentType.SupportingEvidence
+                or HandoverDocumentType.AdditionalInformation));
+
     public Task<IReadOnlyList<HandoverDocument>> ListDocumentsAsync(int requestId, CancellationToken ct = default)
         => Task.FromResult<IReadOnlyList<HandoverDocument>>(Documents.Where(d => d.RequestId == requestId).ToList());
 
@@ -591,6 +599,12 @@ internal sealed class FakeProofOfLifeRepository : IProofOfLifeRepository
                 && p.NextPingDue.AddDays(p.GracePeriodDays) <= now)
             .Take(batchSize)
             .ToList());
+
+    /// <summary>Owner ids the fake reports as "Active vault but no row" (rows that exist are skipped).</summary>
+    public List<int> OwnersWithActiveVault { get; } = [];
+
+    public Task<List<int>> GetOwnerIdsWithActiveVaultAndNoRowAsync(int batchSize, CancellationToken ct = default)
+        => Task.FromResult(OwnersWithActiveVault.Where(id => Items.All(p => p.UserId != id)).Take(batchSize).ToList());
 
     public void Add(ProofOfLife proofOfLife)
     {
@@ -899,4 +913,50 @@ internal static class HandoverTestOptions
         MaxAttempts = 5,
         ResendCooldownSeconds = 60,
     };
+}
+
+internal sealed class FakeInvitationRepository : IInvitationRepository
+{
+    public List<Invitation> Items { get; } = [];
+    private int _nextId = 1;
+
+    public Task<Invitation?> GetLatestForVaultAsync(int vaultId, InvitationType type, CancellationToken ct = default)
+        => Task.FromResult(Items.Where(i => i.VaultId == vaultId && i.InvitationType == type)
+            .OrderByDescending(i => i.CreatedAt).ThenByDescending(i => i.InvitationId).FirstOrDefault());
+
+    public Task<Invitation?> GetPendingForUpdateAsync(int vaultId, InvitationType type, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(i => i.VaultId == vaultId && i.InvitationType == type && i.Status == InvitationStatus.Pending));
+
+    public Task<Invitation?> GetForOwnerAsync(int invitationId, int vaultId, int ownerId, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(i => i.InvitationId == invitationId && i.VaultId == vaultId && i.Vault.OwnerId == ownerId));
+
+    public Task<Invitation?> GetByTokenHashAsync(string tokenHash, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(i => i.TokenHash == tokenHash));
+
+    public Task<IReadOnlyList<Invitation>> ListPendingForEmailAsync(string normalizedEmail, DateTime now, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<Invitation>>(Items
+            .Where(i => i.Email == normalizedEmail && i.Status == InvitationStatus.Pending && i.ExpiresAt > now).ToList());
+
+    public Task<Invitation?> GetForEmailAsync(int invitationId, string normalizedEmail, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(i => i.InvitationId == invitationId && i.Email == normalizedEmail));
+
+    public Task<List<Invitation>> GetExpiredPendingAsync(DateTime now, int batchSize, CancellationToken ct = default)
+        => Task.FromResult(Items.Where(i => i.Status == InvitationStatus.Pending && i.ExpiresAt <= now).Take(batchSize).ToList());
+
+    public Task<DateTime?> GetLatestCreatedAtForOwnerAndEmailAsync(int ownerId, string normalizedEmail, CancellationToken ct = default)
+        => Task.FromResult(Items.Where(i => i.InvitedByUserId == ownerId && i.Email == normalizedEmail)
+            .Select(i => (DateTime?)i.CreatedAt).OrderByDescending(d => d).FirstOrDefault());
+
+    public Task<int> CountCreatedByOwnerSinceAsync(int ownerId, DateTime since, CancellationToken ct = default)
+        => Task.FromResult(Items.Count(i => i.InvitedByUserId == ownerId && i.CreatedAt >= since));
+
+    public void Add(Invitation invitation)
+    {
+        if (invitation.InvitationId == 0)
+        {
+            invitation.InvitationId = _nextId++;
+        }
+
+        Items.Add(invitation);
+    }
 }

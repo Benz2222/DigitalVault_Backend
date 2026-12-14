@@ -53,6 +53,7 @@ public sealed class ProofOfLifeMonitorServiceTests
             vaults,
             handovers,
             assignments,
+            new FakeInvitationRepository(),
             users,
             selection,
             notifications,

@@ -1,3 +1,5 @@
+using DigitalVault.BLL.DTOs.Invitations;
+
 namespace DigitalVault.BLL.DTOs.Executor;
 
 public sealed record NominateExecutorRequest(int ExecutorUserId);
@@ -29,4 +31,6 @@ public sealed record VaultExecutorDto(
     int VaultId,
     string VaultName,
     ExecutorAssignmentDto? Current,
-    IReadOnlyList<ExecutorAssignmentDto> History);
+    IReadOnlyList<ExecutorAssignmentDto> History,
+    ExecutorInvitationDto? PendingInvitation = null,
+    ExecutorInvitationDto? LatestInvitation = null);

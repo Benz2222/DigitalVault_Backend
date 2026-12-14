@@ -23,5 +23,8 @@ public interface IProofOfLifeRepository
 
     Task<List<ProofOfLife>> GetOverdueForTriggerAsync(DateTime now, int batchSize, CancellationToken ct = default);
 
+    /// <summary>Owners (distinct) who have an Active vault but no proof-of-life row yet, oldest owner id first.</summary>
+    Task<List<int>> GetOwnerIdsWithActiveVaultAndNoRowAsync(int batchSize, CancellationToken ct = default);
+
     void Add(ProofOfLife row);
 }

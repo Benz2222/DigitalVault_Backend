@@ -30,6 +30,9 @@ public static class HandoverStateMachine
 {
     private const string InvalidStateCode = "HANDOVER_INVALID_STATE";
 
+    /// <summary>Submit/approve need at least one Active evidence document (not necessarily a death certificate).</summary>
+    public const string EvidenceRequiredCode = "EVIDENCE_REQUIRED";
+
     private static readonly IReadOnlyDictionary<HandoverAction, HandoverRequestStatus> OpenTransitions =
         new Dictionary<HandoverAction, HandoverRequestStatus>
         {
@@ -71,6 +74,7 @@ public static class HandoverStateMachine
 
             // Approved
             [(HandoverRequestStatus.Approved, HandoverAction.ReleaseGrants)] = HandoverRequestStatus.In_Progress,
+            [(HandoverRequestStatus.Approved, HandoverAction.OwnerHalt)] = HandoverRequestStatus.Cancelled,
             [(HandoverRequestStatus.Approved, HandoverAction.AdminCancel)] = HandoverRequestStatus.Cancelled,
 
             // In_Progress (Released)
