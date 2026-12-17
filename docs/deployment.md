@@ -1,4 +1,4 @@
-# Deploy backend: Render free + GHCR + Supabase + Mailjet
+# Deploy backend: Render free + GHCR + Supabase + Brevo
 
 User duyệt 02/12/2026. Luồng: merge vào `main` → GitHub Actions build, test, đẩy image `ghcr.io/benz2222/digitalvault-api:latest` → gọi deploy hook → Render kéo image mới.
 
@@ -9,15 +9,15 @@ User duyệt 02/12/2026. Luồng: merge vào `main` → GitHub Actions build, te
 - [ ] Supabase: tắt Data API (Project Settings → Data API). Nếu còn bật, role `anon` đọc/ghi được các bảng.
 - [ ] GHCR: package `digitalvault-api` để public, hoặc tạo GitHub token (classic) chỉ có quyền `read:packages` để nhập vào Render. Image không chứa secret.
 
-## 2. Mailjet (SMTP)
+## 2. Brevo (SMTP)
 
-1. Tạo tài khoản (gói Free: 200 mail/ngày, 6.000 mail/tháng). Đăng ký được bằng Gmail.
-2. **Account settings → Senders & Domains → Add a sender address**, chọn loại **Website emails** (mail giao dịch), xác minh địa chỉ gửi. Email đăng ký tài khoản thường đã được xác minh sẵn.
-3. **Account settings → API Key Management**: **API Key** là SMTP username, **Secret Key** là SMTP password.
+1. Tạo tài khoản (gói Free: 300 mail/ngày). Đăng ký được bằng Gmail.
+2. **Senders, Domains & Dedicated IPs → tab Senders → Add a sender**, xác minh địa chỉ email dùng làm người gửi (`Smtp__FromAddress`). Email đăng ký tài khoản thường đã được kích hoạt sẵn ở trạng thái **Verified**.
+3. **Settings → SMTP & API → tab SMTP**: lấy giá trị **Login** (`Smtp__UserName`, dạng `xxxxxx@smtp-brevo.com`) và bấm **Generate a new SMTP key** để lấy **SMTP Key** (`Smtp__Password`, dạng `xsmtpsib-...`). Kiểm tra mục IP restriction ở trạng thái *"Unauthorized IP addresses are not blocked for your SMTP keys"* để Render và máy dev gửi được từ mọi IP.
 
-Dùng `in-v3.mailjet.com`, cổng **2525** (STARTTLS): Render free chặn 25, 465, 587. Đã gửi thử thành công từ máy dev và từ Render ngày 09/12/2026. Địa chỉ gửi `@gmail.com` có thể vào Spam (và mail tới email trường/công ty có thể bị chặn) vì không có domain riêng để ký DKIM.
+Dùng `smtp-relay.brevo.com`, cổng **2525** (STARTTLS): Render free chặn 25, 465, 587 (`SmtpEmailSender` tự bật `STARTTLS` khi cổng khác 465). Địa chỉ gửi `@gmail.com` có thể vào Spam (và mail tới email trường/công ty có thể bị chặn) vì không có domain riêng để ký DKIM.
 
-**Không gửi mail tới địa chỉ giả.** Brevo (nhà cung cấp trước) đã khóa vĩnh viễn tài khoản ngày 09/12/2026, nghi do nhiều thư bị trả lại khi test bằng email `@digitalvault.dev`. Test bằng email thật dạng `<gmail>+alias@gmail.com`.
+**Không gửi mail tới địa chỉ giả.** Brevo có thể khóa tài khoản nếu nhiều thư bị trả lại (bounce) khi test bằng email không tồn tại như `@digitalvault.dev`. Luôn test bằng email thật dạng `<gmail>+alias@gmail.com`.
 
 ## 3. Render
 
@@ -49,11 +49,11 @@ Biến môi trường:
 | `Otp__HashKey` | **Secret.** Xem lưu ý bên dưới |
 | `Encryption__CurrentKekVersion` | `1` |
 | `Encryption__Keks__1` | **Secret.** Base64 của đúng 32 byte. Xem lưu ý bên dưới |
-| `Smtp__Host` | `in-v3.mailjet.com` |
+| `Smtp__Host` | `smtp-relay.brevo.com` |
 | `Smtp__Port` | `2525` |
-| `Smtp__UserName` | API Key của Mailjet |
-| `Smtp__Password` | **Secret.** Secret Key của Mailjet |
-| `Smtp__FromAddress` | Địa chỉ đã xác minh ở Mailjet |
+| `Smtp__UserName` | `<SMTP login>` của Brevo (tab SMTP, ví dụ `xxxxxx@smtp-brevo.com`) |
+| `Smtp__Password` | **Secret.** `<SMTP key>` của Brevo (`xsmtpsib-...`) |
+| `Smtp__FromAddress` | Email người gửi đã xác minh (*Verified*) trong mục *Senders* của Brevo |
 | `Swagger__Enabled` | `true` — bật Swagger UI (`/swagger`) để team/FE test; đặt `false` hoặc bỏ khi không cần |
 
 Không đặt `Database__MigrateOnStartup`.
