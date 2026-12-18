@@ -52,6 +52,7 @@ public static class DependencyInjection
             sp.GetRequiredService<IOptions<SmtpOptions>>().Value.IsConfigured
                 ? ActivatorUtilities.CreateInstance<SmtpEmailSender>(sp)
                 : ActivatorUtilities.CreateInstance<FileEmailSender>(sp));
+        services.TryAddSingleton<IEmailConnectivityChecker, SmtpEmailConnectivityChecker>();
         services.AddScoped<IAuditService, AuditService>();
         services.AddScoped<IOtpService, OtpService>();
         services.AddSingleton<IEncryptionService, EncryptionService>();

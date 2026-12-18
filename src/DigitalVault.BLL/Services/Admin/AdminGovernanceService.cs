@@ -5,6 +5,7 @@ using DigitalVault.BLL.Configuration;
 using DigitalVault.BLL.DTOs.Admin;
 using DigitalVault.BLL.DTOs.Common;
 using DigitalVault.BLL.Exceptions;
+using DigitalVault.BLL.Integrations;
 using DigitalVault.BLL.Interfaces;
 using DigitalVault.BLL.Services.Auth;
 using DigitalVault.DAL.Entities;
@@ -32,6 +33,7 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
             ["ekyc"] = ("eKYC Identity Verification", "DigitalVault.MockKycProvider"),
             ["digital-signature"] = ("Digital Signature Authority", "DigitalVault.MockSignatureProvider"),
             ["notary"] = ("Electronic Notary Gateway", "DigitalVault.MockNotaryGateway"),
+            ["email"] = ("Email delivery (SMTP)", "SMTP (not configured)"),
         };
 
     private static readonly IReadOnlyList<RbacRolePermissionDto> StaticRbacMatrix =
@@ -90,6 +92,7 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
     private readonly ProofOfLifeOptions _polOptions;
     private readonly HandoverOptions _handoverOptions;
     private readonly IRuntimePolicyProvider? _policies;
+    private readonly IEmailConnectivityChecker? _emailChecker;
 
     public AdminGovernanceService(
         IAdminGovernanceRepository gov,
@@ -102,8 +105,10 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
         IOptions<EncryptionOptions> encryptionOptions,
         IOptions<ProofOfLifeOptions> polOptions,
         IOptions<HandoverOptions> handoverOptions,
-        IRuntimePolicyProvider? policies = null)
+        IRuntimePolicyProvider? policies = null,
+        IEmailConnectivityChecker? emailChecker = null)
     {
+        _emailChecker = emailChecker;
         _gov = gov;
         _handoverStats = handoverStats;
         _signatureService = signatureService;
@@ -439,8 +444,9 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
 
         var now = _clock.UtcNow;
         var results = new List<IntegrationSettingDto>();
-        foreach (var (code, meta) in DefaultIntegrations)
+        foreach (var (code, meta0) in DefaultIntegrations)
         {
+            var meta = ResolveMeta(code, meta0);
             if (existing.TryGetValue(code, out var row))
             {
                 results.Add(MapIntegration(row));
@@ -464,10 +470,12 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
     {
         var actorId = RequireUserId();
         var key = (code ?? string.Empty).Trim().ToLowerInvariant();
-        if (!DefaultIntegrations.TryGetValue(key, out var defaultMeta))
+        if (!DefaultIntegrations.TryGetValue(key, out var staticMeta))
         {
             throw new NotFoundException("Integration provider not found.");
         }
+
+        var defaultMeta = ResolveMeta(key, staticMeta);
 
         var now = _clock.UtcNow;
         var healthy = true;
@@ -483,6 +491,16 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
             healthy = verifyResult.Valid;
             statusText = healthy ? "Healthy" : "Degraded";
             message = $"Provider {verifyResult.Provider} verified sample digest with {verifyResult.Algorithm}.";
+        }
+
+        if (key == "email")
+        {
+            var result = _emailChecker is null
+                ? new EmailConnectivityResult(false, "NotConfigured", "Email connectivity checker is not available.")
+                : await _emailChecker.CheckAsync(ct);
+            healthy = result.Healthy;
+            statusText = result.Status;
+            message = result.Message;
         }
 
         await _tx.ExecuteAsync(async token =>
@@ -513,6 +531,9 @@ public sealed class AdminGovernanceService : IAdminGovernanceService
 
         return new IntegrationCheckResultDto(key, defaultMeta.Provider, healthy, statusText, message, now);
     }
+
+    private (string DisplayName, string Provider) ResolveMeta(string code, (string DisplayName, string Provider) meta)
+        => code == "email" && _emailChecker?.Describe() is { } provider ? (meta.DisplayName, provider) : meta;
 
     private async Task<SystemSettingDto> SaveSettingCoreAsync(string key, string value, CancellationToken ct)
     {

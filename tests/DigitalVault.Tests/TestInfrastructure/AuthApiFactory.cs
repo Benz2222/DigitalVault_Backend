@@ -12,6 +12,15 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace DigitalVault.Tests.TestInfrastructure;
 
+/// <summary>Never touches the network: the test host reports email as not configured.</summary>
+public sealed class NoNetworkEmailConnectivityChecker : IEmailConnectivityChecker
+{
+    public string? Describe() => null;
+
+    public Task<EmailConnectivityResult> CheckAsync(CancellationToken ct = default)
+        => Task.FromResult(new EmailConnectivityResult(false, "NotConfigured", "Test host: SMTP not configured."));
+}
+
 /// <summary>In-memory <see cref="IEmailSender"/>: no real mail is ever sent.</summary>
 public sealed partial class FakeEmailSender : IEmailSender
 {
@@ -160,6 +169,8 @@ public sealed class AuthApiFactory : WebApplicationFactory<Program>
         {
             services.RemoveAll<TimeProvider>();
             services.AddSingleton<TimeProvider>(Time);
+            services.RemoveAll<IEmailConnectivityChecker>();
+            services.AddSingleton<IEmailConnectivityChecker, NoNetworkEmailConnectivityChecker>();
             services.RemoveAll<IGoogleTokenValidator>();
             services.AddSingleton<IGoogleTokenValidator>(Google);
             if (_fakeEmail)
