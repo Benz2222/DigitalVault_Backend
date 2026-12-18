@@ -41,7 +41,8 @@ internal sealed class AdminUserRepository : IAdminUserRepository
 
         var total = await query.CountAsync(ct);
         var items = await query
-            .OrderBy(u => u.UserId)
+            .OrderByDescending(u => u.CreatedAt)
+            .ThenByDescending(u => u.UserId)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(u => new AdminUserRow(

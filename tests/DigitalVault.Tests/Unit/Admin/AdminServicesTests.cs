@@ -515,6 +515,56 @@ public sealed class AdminServicesTests
         Assert.Equal("Bob", detail.EntityName);
     }
 
+    private sealed class FakeEmailChecker(EmailConnectivityResult result, string? provider) : IEmailConnectivityChecker
+    {
+        public string? Describe() => provider;
+        public Task<EmailConnectivityResult> CheckAsync(CancellationToken ct = default) => Task.FromResult(result);
+    }
+
+    private static AdminGovernanceService NewGovernanceWithEmail(IEmailConnectivityChecker checker)
+    {
+        var clock = new FakeClock();
+        var tx = new FakeTransactionManager();
+        return new AdminGovernanceService(
+            new InMemoryAdminGovRepo(),
+            new InMemoryAdminHandoverRepo(new FakeHandoverRequestRepository(() => tx.SaveChangesCallCount)),
+            new MockSignatureService(clock),
+            new FakeAuditService(),
+            tx,
+            new FakeCurrentUser { UserId = 1, Roles = [RoleNames.Admin] },
+            clock,
+            Options.Create(new EncryptionOptions { CurrentKekVersion = 1 }),
+            Options.Create(HandoverTestOptions.DefaultPol),
+            Options.Create(HandoverTestOptions.DefaultHandover),
+            null,
+            checker);
+    }
+
+    [Fact]
+    public async Task EmailIntegration_Healthy_ReportsProviderAndStatus()
+    {
+        var sut = NewGovernanceWithEmail(new FakeEmailChecker(
+            new EmailConnectivityResult(true, "Healthy", "ok"), "SMTP smtp-relay.brevo.com:587"));
+
+        var listed = Assert.Single(await sut.ListIntegrationsAsync(), i => i.Code == "email");
+        Assert.Equal("SMTP smtp-relay.brevo.com:587", listed.Provider);
+
+        var check = await sut.CheckIntegrationAsync("email");
+        Assert.True(check.Healthy);
+        Assert.Equal("Healthy", check.Status);
+    }
+
+    [Fact]
+    public async Task EmailIntegration_NotConfigured_IsNotHealthyWithoutThrowing()
+    {
+        var sut = NewGovernanceWithEmail(new FakeEmailChecker(
+            new EmailConnectivityResult(false, "NotConfigured", "not configured"), null));
+
+        var check = await sut.CheckIntegrationAsync("email");
+        Assert.False(check.Healthy);
+        Assert.Equal("NotConfigured", check.Status);
+    }
+
     [Fact]
     public async Task RuntimePolicyProvider_ResolvesNewestOverridesAndValidatesActiveKek()
     {

@@ -450,13 +450,13 @@ public sealed class AdminGovernanceIntegrationTests : AdminIntegrationTestBase
     // ----------------------------------------------------------- integrations
 
     [Fact]
-    public async Task Given_FreshSystem_When_ListingIntegrations_Then_ThreeDefaultsNotChecked()
+    public async Task Given_FreshSystem_When_ListingIntegrations_Then_FourDefaultsNotChecked()
     {
         var (_, adminToken) = await SeedAdminAsync();
 
         var list = (await JsonAsync(await GetAsync($"{Base}/integrations", adminToken))).EnumerateArray().ToList();
 
-        Assert.Equal(["digital-signature", "ekyc", "notary"], list.Select(i => Str(i, "code")).OrderBy(c => c).ToArray());
+        Assert.Equal(["digital-signature", "ekyc", "email", "notary"], list.Select(i => Str(i, "code")).OrderBy(c => c).ToArray());
         Assert.All(list, i =>
         {
             Assert.True(i.GetProperty("isEnabled").GetBoolean());
@@ -488,7 +488,7 @@ public sealed class AdminGovernanceIntegrationTests : AdminIntegrationTestBase
         Assert.Equal(3, await WithDbAsync(db => db.IntegrationSettings.CountAsync()));
 
         var list = (await JsonAsync(await GetAsync($"{Base}/integrations", adminToken))).EnumerateArray().ToList();
-        Assert.All(list, i =>
+        Assert.All(list.Where(i => Str(i, "code") != "email"), i =>
         {
             Assert.Equal("Healthy", Str(i, "lastCheckStatus"));
             Assert.NotEqual(JsonValueKind.Null, i.GetProperty("lastCheckedAt").ValueKind);
