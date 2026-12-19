@@ -110,7 +110,11 @@ public sealed record HandoverCaseDetailDto(
     IReadOnlyList<HandoverReviewSummaryDto> Reviews,
     IReadOnlyList<CaseTimelineEntryDto> Timeline,
     int? CurrentVerifierId = null,
-    string? CurrentVerifierName = null);
+    string? CurrentVerifierName = null,
+    DateTime? OwnerLastProofOfLifeAt = null,
+    DateTime? OwnerProofOfLifeDueAt = null,
+    string? OwnerProofOfLifeStatus = null,
+    int? OwnerProofOfLifeOverdueDays = null);
 
 public sealed record DeclineCaseRequest(string Reason);
 
