@@ -22,7 +22,7 @@ Các lựa chọn:
 | 2 (đề xuất) | Dùng tài khoản Owner thứ ba ("ông C còn sống", gói Free, 1 kho + hồ sơ Approved) cho bước dừng | Sửa lời thoại lượt 5 bước 2 |
 | 3 | Ông A dùng 2 tài khoản cùng tên hiển thị: 1 trống (lượt 1, 2), 1 có hồ sơ Approved (lượt 5) | Không đổi lời thoại |
 
-**Trạng thái:** chưa chốt.
+**Trạng thái:** đã chốt **cách 2** (18/12/2026): thêm ông C. Kịch bản đầy đủ và dữ liệu cần chuẩn bị: `docs/demo-happy-case-script.md`.
 
 ## 2. Dữ liệu cần tạo trước (trên web Vercel)
 
