@@ -39,6 +39,12 @@ public static class DependencyInjection
         return services.AddBusinessCore();
     }
 
+    private static HttpClient CreateGmailHttpClient()
+        => new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
+        {
+            Timeout = Timeout.InfiniteTimeSpan, // each call has its own timeout from Gmail:TimeoutSeconds
+        };
+
     private static IServiceCollection AddBusinessCore(this IServiceCollection services)
     {
         services.TryAddSingleton(TimeProvider.System);
@@ -48,11 +54,30 @@ public static class DependencyInjection
 
         services.AddSingleton<IPasswordService, PasswordService>();
         services.AddSingleton<ITokenService, TokenService>();
+        // One HttpClient for the Gmail API, owned by the singletons (pooled connections recycled so DNS changes are picked up).
+        services.TryAddSingleton(sp => new GmailAccessTokenProvider(CreateGmailHttpClient(),
+            sp.GetRequiredService<IOptions<GmailOptions>>(), sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<IEmailSender>(sp =>
-            sp.GetRequiredService<IOptions<SmtpOptions>>().Value.IsConfigured
-                ? ActivatorUtilities.CreateInstance<SmtpEmailSender>(sp)
-                : ActivatorUtilities.CreateInstance<FileEmailSender>(sp));
-        services.TryAddSingleton<IEmailConnectivityChecker, SmtpEmailConnectivityChecker>();
+        {
+            var smtp = sp.GetRequiredService<IOptions<SmtpOptions>>().Value;
+            return EmailProviderSelector.Resolve(sp.GetRequiredService<IOptions<EmailOptions>>().Value, smtp) switch
+            {
+                EmailProviderKind.Gmail => new GmailApiEmailSender(CreateGmailHttpClient(),
+                    sp.GetRequiredService<IOptions<GmailOptions>>(), sp.GetRequiredService<GmailAccessTokenProvider>()),
+                EmailProviderKind.Smtp when smtp.IsConfigured => ActivatorUtilities.CreateInstance<SmtpEmailSender>(sp),
+                _ => ActivatorUtilities.CreateInstance<FileEmailSender>(sp),
+            };
+        });
+        services.TryAddSingleton<IEmailConnectivityChecker>(sp =>
+        {
+            var smtp = sp.GetRequiredService<IOptions<SmtpOptions>>().Value;
+            return EmailProviderSelector.Resolve(sp.GetRequiredService<IOptions<EmailOptions>>().Value, smtp) switch
+            {
+                EmailProviderKind.Gmail => ActivatorUtilities.CreateInstance<GmailEmailConnectivityChecker>(sp),
+                EmailProviderKind.File when smtp.IsConfigured => new NullEmailConnectivityChecker(),
+                _ => ActivatorUtilities.CreateInstance<SmtpEmailConnectivityChecker>(sp),
+            };
+        });
         services.AddScoped<IAuditService, AuditService>();
         services.AddScoped<IOtpService, OtpService>();
         services.AddSingleton<IEncryptionService, EncryptionService>();

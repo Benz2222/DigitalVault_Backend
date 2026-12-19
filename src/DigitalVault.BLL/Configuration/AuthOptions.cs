@@ -67,6 +67,70 @@ public sealed class EmailOptions
 
     /// <summary>Development-only: directory where mails are written when SMTP is not configured.</summary>
     public string DropDirectory { get; set; } = string.Empty;
+
+    /// <summary>"Gmail", "Smtp" or "File" (case-insensitive). Empty = Smtp when SMTP is configured, otherwise File.</summary>
+    public string Provider { get; set; } = string.Empty;
+}
+
+public enum EmailProviderKind
+{
+    Smtp,
+    Gmail,
+    File,
+}
+
+public static class EmailProviderSelector
+{
+    public static bool IsGmail(string? provider) => string.Equals(provider?.Trim(), "Gmail", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsKnownOrEmpty(string? provider)
+    {
+        var p = provider?.Trim() ?? string.Empty;
+        return p.Length == 0 || IsGmail(p)
+            || p.Equals("Smtp", StringComparison.OrdinalIgnoreCase) || p.Equals("File", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Null when <see cref="EmailOptions.Provider"/> holds an unknown value.</summary>
+    public static EmailProviderKind? Resolve(EmailOptions email, SmtpOptions smtp)
+    {
+        var p = (email.Provider ?? string.Empty).Trim();
+        if (p.Length == 0)
+        {
+            return smtp.IsConfigured ? EmailProviderKind.Smtp : EmailProviderKind.File;
+        }
+
+        if (p.Equals("Gmail", StringComparison.OrdinalIgnoreCase)) return EmailProviderKind.Gmail;
+        if (p.Equals("Smtp", StringComparison.OrdinalIgnoreCase)) return EmailProviderKind.Smtp;
+        if (p.Equals("File", StringComparison.OrdinalIgnoreCase)) return EmailProviderKind.File;
+        return null;
+    }
+}
+
+/// <summary>Gmail API sender (HTTPS, port 443). ClientSecret and RefreshToken are secrets.</summary>
+public sealed class GmailOptions
+{
+    public const string SectionName = "Gmail";
+
+    public string ClientId { get; set; } = string.Empty;
+
+    public string ClientSecret { get; set; } = string.Empty;
+
+    public string RefreshToken { get; set; } = string.Empty;
+
+    public string FromAddress { get; set; } = string.Empty;
+
+    public string FromName { get; set; } = "DigitalVault";
+
+    public int TimeoutSeconds { get; set; } = 30;
+
+    /// <summary>Overridable only so tests can point at a fake.</summary>
+    public string TokenEndpoint { get; set; } = "https://oauth2.googleapis.com/token";
+
+    /// <summary>Overridable only so tests can point at a fake.</summary>
+    public string SendEndpoint { get; set; } = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
+
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ClientSecret)
+        && !string.IsNullOrWhiteSpace(RefreshToken) && !string.IsNullOrWhiteSpace(FromAddress);
 }
 
 /// <summary>

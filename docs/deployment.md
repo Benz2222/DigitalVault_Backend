@@ -19,6 +19,21 @@ Dùng `in-v3.mailjet.com`, cổng **2525** (STARTTLS): Render free chặn 25, 46
 
 **Không gửi mail tới địa chỉ giả.** Brevo (nhà cung cấp trước) đã khóa vĩnh viễn tài khoản ngày 09/12/2026, nghi do nhiều thư bị trả lại khi test bằng email `@digitalvault.dev`. Test bằng email thật dạng `<gmail>+alias@gmail.com`.
 
+### 2b. Gmail API (thay cho SMTP, gửi qua HTTPS cổng 443)
+
+Dùng khi relay SMTP không ổn định hoặc bị chặn. Backend tự gửi mail từ một tài khoản Gmail qua Gmail API, không cần dịch vụ ngoài.
+
+Biến môi trường: `Email__Provider=Gmail`, `Gmail__ClientId`, `Gmail__ClientSecret` (**secret**), `Gmail__RefreshToken` (**secret**), `Gmail__FromAddress` (chính địa chỉ Gmail đã cấp quyền), `Gmail__FromName` (tùy chọn). Khi dùng Gmail thì không cần `Smtp__*`. `Email__Provider` để trống = như cũ (SMTP nếu có cấu hình, không thì ghi file); giá trị hợp lệ: `Gmail`, `Smtp`, `File`. Thiếu cấu hình Gmail khi `Email__Provider=Gmail` thì API không khởi động (thông báo chỉ nêu tên khóa, không có giá trị).
+
+Thiết lập một lần:
+1. Google Cloud Console, chọn project, bật **Gmail API**.
+2. Tạo **OAuth client ID** (loại Web application; thêm redirect URI `https://developers.google.com/oauthplayground`).
+3. OAuth consent screen phải ở trạng thái **In production**; để Testing thì refresh token hết hạn sau 7 ngày.
+4. Lấy refresh token với scope `https://www.googleapis.com/auth/gmail.send`, ví dụ qua [OAuth Playground](https://developers.google.com/oauthplayground): bánh răng, chọn **Use your own OAuth credentials**, nhập Client ID/Secret, authorize scope trên bằng tài khoản Gmail gửi, rồi **Exchange authorization code for tokens**.
+5. Refresh token là secret: chỉ đặt trong biến môi trường, không commit, không gửi qua chat.
+
+Kiểm tra: màn Admin integration `email` hiển thị `Gmail API (<địa chỉ>)` và chỉ thực hiện đổi token, không gửi mail. Mail trả lỗi 400/404 từ Gmail được coi là lỗi vĩnh viễn (không retry); lỗi mạng, 5xx, 429 được retry bởi dispatcher. Hạn mức Gmail thường: khoảng 500 mail/ngày.
+
 ## 3. Render
 
 **New → Web Service → Existing Image**

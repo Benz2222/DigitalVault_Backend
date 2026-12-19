@@ -39,7 +39,43 @@ public sealed class OtpOptionsValidator : IValidateOptions<OtpOptions>
     }
 }
 
-/// <summary>SMTP settings are mandatory outside Development (where mails fall back to a local file).</summary>
+/// <summary>Rejects an unknown Email:Provider value.</summary>
+public sealed class EmailOptionsValidator : IValidateOptions<EmailOptions>
+{
+    public ValidateOptionsResult Validate(string? name, EmailOptions options)
+        => !EmailProviderSelector.IsKnownOrEmpty(options.Provider)
+            ? ValidateOptionsResult.Fail("Email:Provider must be Gmail, Smtp or File (or empty).")
+            : ValidateOptionsResult.Success;
+}
+
+/// <summary>When Email:Provider is Gmail, the Gmail settings must be complete. Never prints a value.</summary>
+public sealed class GmailOptionsValidator : IValidateOptions<GmailOptions>
+{
+    private readonly IOptions<EmailOptions> _email;
+
+    public GmailOptionsValidator(IOptions<EmailOptions> email)
+    {
+        _email = email;
+    }
+
+    public ValidateOptionsResult Validate(string? name, GmailOptions options)
+    {
+        if (!EmailProviderSelector.IsGmail(_email.Value.Provider))
+        {
+            return ValidateOptionsResult.Success;
+        }
+
+        var errors = new List<string>();
+        if (string.IsNullOrWhiteSpace(options.ClientId)) errors.Add("Gmail:ClientId is required when Email:Provider is Gmail.");
+        if (string.IsNullOrWhiteSpace(options.ClientSecret)) errors.Add("Gmail:ClientSecret is required when Email:Provider is Gmail.");
+        if (string.IsNullOrWhiteSpace(options.RefreshToken)) errors.Add("Gmail:RefreshToken is required when Email:Provider is Gmail.");
+        if (string.IsNullOrWhiteSpace(options.FromAddress)) errors.Add("Gmail:FromAddress is required when Email:Provider is Gmail.");
+        if (options.TimeoutSeconds is < 1 or > 300) errors.Add("Gmail:TimeoutSeconds must be between 1 and 300.");
+        return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
+    }
+}
+
+/// <summary>SMTP settings are mandatory outside Development (where mails fall back to a local file), unless Gmail is the provider.</summary>
 public sealed class SmtpOptionsValidator : IValidateOptions<SmtpOptions>
 {
     private readonly bool _required;

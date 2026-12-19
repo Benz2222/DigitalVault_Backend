@@ -34,7 +34,8 @@ public static class ServiceCollectionExtensions
         services.AddOptions<JwtOptions>().BindConfiguration(JwtOptions.SectionName).ValidateOnStart();
         services.AddOptions<OtpOptions>().BindConfiguration(OtpOptions.SectionName).ValidateOnStart();
         services.AddOptions<SmtpOptions>().BindConfiguration(SmtpOptions.SectionName).ValidateOnStart();
-        services.AddOptions<EmailOptions>().BindConfiguration(EmailOptions.SectionName);
+        services.AddOptions<EmailOptions>().BindConfiguration(EmailOptions.SectionName).ValidateOnStart();
+        services.AddOptions<GmailOptions>().BindConfiguration(GmailOptions.SectionName).ValidateOnStart();
         services.AddOptions<EncryptionOptions>().BindConfiguration(EncryptionOptions.SectionName).ValidateOnStart();
         services.AddOptions<GoogleOptions>().BindConfiguration(GoogleOptions.SectionName);
         services.AddOptions<VnPayOptions>().BindConfiguration(VnPayOptions.SectionName); // optional: only payment creation needs it
@@ -55,6 +56,16 @@ public static class ServiceCollectionExtensions
             o.FromAddress = Trim(o.FromAddress);
             o.FromName = Trim(o.FromName);
         });
+        services.PostConfigure<GmailOptions>(o =>
+        {
+            o.ClientId = Trim(o.ClientId);
+            o.ClientSecret = Trim(o.ClientSecret);
+            o.RefreshToken = Trim(o.RefreshToken);
+            o.FromAddress = Trim(o.FromAddress);
+            o.FromName = Trim(o.FromName);
+            o.TokenEndpoint = Trim(o.TokenEndpoint);
+            o.SendEndpoint = Trim(o.SendEndpoint);
+        });
         services.PostConfigure<VnPayOptions>(o =>
         {
             o.TmnCode = Trim(o.TmnCode);
@@ -68,7 +79,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>();
         services.AddSingleton<IValidateOptions<OtpOptions>, OtpOptionsValidator>();
         services.AddSingleton<IValidateOptions<SmtpOptions>>(sp =>
-            new SmtpOptionsValidator(required: !sp.GetRequiredService<IHostEnvironment>().IsDevelopment()));
+            new SmtpOptionsValidator(required: !sp.GetRequiredService<IHostEnvironment>().IsDevelopment()
+                && !EmailProviderSelector.IsGmail(sp.GetRequiredService<IOptions<EmailOptions>>().Value.Provider)));
+        services.AddSingleton<IValidateOptions<EmailOptions>, EmailOptionsValidator>();
+        services.AddSingleton<IValidateOptions<GmailOptions>, GmailOptionsValidator>();
         services.AddSingleton<IValidateOptions<EncryptionOptions>, EncryptionOptionsValidator>();
         services.AddSingleton<IValidateOptions<CorsSettings>, CorsSettingsValidator>();
         services.AddSingleton<IValidateOptions<RateLimitSettings>, RateLimitSettingsValidator>();
