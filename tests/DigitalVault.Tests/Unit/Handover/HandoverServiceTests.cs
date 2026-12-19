@@ -37,6 +37,23 @@ public sealed class HandoverServiceTests
         InMemoryFileStorage Storage,
         EncryptionService Encryption)
         CreateSut(int currentUserId = 20, IReadOnlyCollection<string>? roles = null, params int[] randomValues)
+        => CreateSut(null, currentUserId, roles, randomValues);
+
+    private static (
+        HandoverService Sut,
+        FakeHandoverRequestRepository Handovers,
+        FakeExecutorAssignmentRepository Assignments,
+        FakeLegalVerificationRepository Verifications,
+        FakeVaultRepository Vaults,
+        FakeNotificationRepository NotifRepo,
+        FakeAuditService Audit,
+        FakeTransactionManager Tx,
+        FakeEmailDispatcher Emails,
+        FakeCurrentUser CurrentUser,
+        FakeClock Clock,
+        InMemoryFileStorage Storage,
+        EncryptionService Encryption)
+        CreateSut(FakeProofOfLifeRepository? proofOfLife, int currentUserId, IReadOnlyCollection<string>? roles, int[] randomValues)
     {
         var clock = new FakeClock();
         var tx = new FakeTransactionManager();
@@ -93,7 +110,8 @@ public sealed class HandoverServiceTests
             currentUser,
             random,
             clock,
-            handoverOptions);
+            handoverOptions,
+            proofOfLife: proofOfLife);
 
         return (sut, handovers, assignments, verifications, vaults, notifRepo, audit, tx, emails, currentUser, clock, storage, encryption);
     }
@@ -212,6 +230,67 @@ public sealed class HandoverServiceTests
         vault.Status = VaultStatus.UnderHandover;
         handovers.Requests.Add(req);
         return req;
+    }
+
+    private static async Task<HandoverCaseDetailDto> DetailWithPolAsync(Func<DateTime, ProofOfLife?> pol)
+    {
+        var repo = new FakeProofOfLifeRepository();
+        var (sut, _, assignments, verifications, vaults, _, _, _, _, _, clock, _, encryption) =
+            CreateSut(repo, 20, [RoleNames.Executor], [0]);
+        var (_, assignment, _, _) = SeedActiveVaultWithExecutor(vaults, assignments, encryption, clock.UtcNow);
+        verifications.Candidates.Add(new VerifierCandidateSnapshot(
+            101, "Verifier 1", "v1@test.dev", UserStatus.Active, null, true, false, 0, true));
+        var row = pol(clock.UtcNow);
+        if (row is not null)
+        {
+            repo.Items.Add(row);
+        }
+
+        var opened = await sut.OpenByExecutorAsync(assignment.ExecutorAssignmentId);
+        return await sut.GetExecutorCaseDetailAsync(opened.CaseId);
+    }
+
+    [Fact]
+    public async Task ExecutorCaseDetail_OwnerOverdue_ReturnsWholeOverdueDays()
+    {
+        var detail = await DetailWithPolAsync(now => new ProofOfLife
+        {
+            UserId = 10,
+            LastPingAt = now.AddDays(-41),
+            NextPingDue = now.AddDays(-11).AddHours(-5),
+            Status = ProofOfLifeStatus.Warning,
+        });
+
+        Assert.Equal(11, detail.OwnerProofOfLifeOverdueDays);
+        Assert.Equal("Warning", detail.OwnerProofOfLifeStatus);
+        Assert.NotNull(detail.OwnerLastProofOfLifeAt);
+        Assert.NotNull(detail.OwnerProofOfLifeDueAt);
+    }
+
+    [Fact]
+    public async Task ExecutorCaseDetail_OwnerNotOverdue_ReturnsZeroDays()
+    {
+        var detail = await DetailWithPolAsync(now => new ProofOfLife
+        {
+            UserId = 10,
+            LastPingAt = now.AddDays(-5),
+            NextPingDue = now.AddDays(25),
+            Status = ProofOfLifeStatus.Active,
+        });
+
+        Assert.Equal(0, detail.OwnerProofOfLifeOverdueDays);
+        Assert.Equal("Active", detail.OwnerProofOfLifeStatus);
+    }
+
+    [Fact]
+    public async Task ExecutorCaseDetail_NoProofOfLifeRow_ReturnsNullFields()
+    {
+        var detail = await DetailWithPolAsync(_ => null);
+
+        Assert.Null(detail.OwnerLastProofOfLifeAt);
+        Assert.Null(detail.OwnerProofOfLifeDueAt);
+        Assert.Null(detail.OwnerProofOfLifeStatus);
+        Assert.Null(detail.OwnerProofOfLifeOverdueDays);
     }
 
     [Fact]

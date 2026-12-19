@@ -49,6 +49,7 @@ public sealed class HandoverService : IHandoverService
     private readonly HandoverOptions _handoverOptions;
     private readonly IHandoverRealtimeNotifier _realtime;
     private readonly IRuntimePolicyProvider? _policies;
+    private readonly IProofOfLifeRepository? _proofOfLife;
 
     public HandoverService(
         IHandoverRequestRepository handoverRequests,
@@ -71,8 +72,10 @@ public sealed class HandoverService : IHandoverService
         IClock clock,
         IOptions<HandoverOptions> handoverOptions,
         IHandoverRealtimeNotifier? realtime = null,
-        IRuntimePolicyProvider? policies = null)
+        IRuntimePolicyProvider? policies = null,
+        IProofOfLifeRepository? proofOfLife = null)
     {
+        _proofOfLife = proofOfLife;
         _handoverRequests = handoverRequests;
         _vaults = vaults;
         _assignments = assignments;
@@ -303,6 +306,8 @@ public sealed class HandoverService : IHandoverService
 
         var (currentVerifierId, currentVerifierName) = handover.LegalVerifications.ResolveCurrentVerifier();
 
+        var pol = _proofOfLife is null ? null : await _proofOfLife.GetAsync(ownerId, ct);
+
         return new HandoverCaseDetailDto(
             handover.RequestId,
             handover.CaseNumber,
@@ -331,8 +336,15 @@ public sealed class HandoverService : IHandoverService
             reviews,
             timeline,
             currentVerifierId,
-            currentVerifierName);
+            currentVerifierName,
+            pol?.LastPingAt,
+            pol?.NextPingDue,
+            pol?.Status.ToString(),
+            pol is null ? null : OverdueDays(pol.NextPingDue, _clock.UtcNow));
     }
+
+    private static int OverdueDays(DateTime dueAt, DateTime now)
+        => now > dueAt ? (int)Math.Floor((now - dueAt).TotalDays) : 0;
 
     public async Task<HandoverCaseSummaryDto> AcceptCaseAsync(int caseId, CancellationToken ct = default)
     {
